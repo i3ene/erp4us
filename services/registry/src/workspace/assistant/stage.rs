@@ -63,6 +63,16 @@ fn next(step: &Value) -> Option<(String, String)> {
             p("missing"),
             p("sku")
         ),
+        "sales-order.next.assemble-part" => format!(
+            "den Montageauftrag für {} × {} anlegen",
+            p("missing"),
+            p("sku")
+        ),
+        "sales-order.next.set-supplier" => format!(
+            "bevorzugten Lieferanten und Einkaufspreis von {} festlegen; der Bestellvorschlag kann die {} fehlenden noch nicht bestellen",
+            p("sku"),
+            p("missing")
+        ),
         "sales-order.next.issue-purchase-order" => {
             format!("den Bestellentwurf an {} senden", p("supplier"))
         }
@@ -113,12 +123,13 @@ fn next(step: &Value) -> Option<(String, String)> {
 }
 
 /// "Auftrag SO-00000001 ist blockiert: …. Nächster Schritt: …."
-pub(super) fn say(run: &mut Run<'_>, number: &str, item: &Value) {
+/// Says the order's state and reasons; true when it named the next step.
+pub(super) fn say(run: &mut Run<'_>, number: &str, item: &Value) -> bool {
     let (english, german) = match text(&item["severity"]) {
         Some("blocked") => ("blocked", "blockiert"),
         Some("at_risk") => ("at risk", "gefährdet"),
         Some("ok") => ("on track", "im Plan"),
-        _ => return,
+        _ => return false,
     };
     let reasons: Vec<(String, String)> = item["reasons"]
         .as_array()
@@ -144,12 +155,14 @@ pub(super) fn say(run: &mut Run<'_>, number: &str, item: &Value) {
             ),
         );
     }
-    if let Some((english, german)) = next(&item["next_step"]) {
-        run.say(
-            format!("Next step: {english}."),
-            format!("Nächster Schritt: {german}."),
-        );
-    }
+    let Some((english, german)) = next(&item["next_step"]) else {
+        return false;
+    };
+    run.say(
+        format!("Next step: {english}."),
+        format!("Nächster Schritt: {german}."),
+    );
+    true
 }
 
 #[cfg(test)]
@@ -168,6 +181,11 @@ mod tests {
         assert_eq!(
             next(&step).unwrap().1,
             "1 × MCH-1007 bestellen: aus dem Bestellvorschlag die Bestellung anlegen"
+        );
+        let supplier = json!({"key": "sales-order.next.set-supplier", "params": {"sku": "BG-4002", "missing": "4", "more_parts": "3"}, "text": "Set the supplier"});
+        assert_eq!(
+            next(&supplier).unwrap().1,
+            "bevorzugten Lieferanten und Einkaufspreis von BG-4002 festlegen; der Bestellvorschlag kann die 4 fehlenden noch nicht bestellen"
         );
         let late = json!({"key": "sales-order.reason.supply-after-due", "params": {"purchase_order": "PO-00000022", "supply_date": "2027-01-07", "due_date": "2027-01-01"}, "text": "x"});
         assert_eq!(

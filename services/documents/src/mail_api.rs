@@ -734,6 +734,70 @@ pub(crate) async fn test_one(
 
 /// Polls every configured inbox, re-read on each tick. Several Documents instances may poll at once: the unique
 /// Message-ID index stores each message once, and `\Seen` is set only after it is stored.
+/// Mail received before the search kept its text: index it once from the stored message, a
+/// small batch at a time. A mail without text keeps an empty word list, so each is read once.
+pub(crate) async fn backfill_search(app: App) {
+    const BATCH: i64 = 50;
+    let filter = doc! {
+        "direction": INBOUND,
+        "state": { "$ne": SKIPPED },
+        "search_terms": { "$exists": false },
+    };
+    loop {
+        let batch: Vec<MailRecord> = match app.mail.messages.find(filter.clone()).limit(BATCH).await
+        {
+            Ok(cursor) => cursor.try_collect().await.unwrap_or_default(),
+            Err(error) => {
+                tracing::warn!(%error, "Mail search backfill could not read mail");
+                return;
+            }
+        };
+        if batch.is_empty() {
+            return;
+        }
+        for record in batch {
+            let (search, terms) = match stored_bytes(&app, &record).await {
+                Ok(bytes) => search_of(bytes).await,
+                // Unreadable now: left without words rather than read again and again.
+                Err(_) => (Vec::new(), Vec::new()),
+            };
+            let search = mongodb::bson::to_bson(&search).unwrap_or_default();
+            if let Err(error) = app
+                .mail
+                .messages
+                .update_one(
+                    doc! { "_id": &record.id, "search_terms": { "$exists": false } },
+                    doc! { "$set": { "search": search, "search_terms": terms } },
+                )
+                .await
+            {
+                tracing::warn!(%error, "Mail search backfill could not save");
+                return;
+            }
+        }
+    }
+}
+
+/// The search text of a stored message: subject, text and its accepted attachments.
+async fn search_of(bytes: Vec<u8>) -> (Vec<crate::mail_search::Section>, Vec<String>) {
+    let Ok((headers, items)) = tokio::task::spawn_blocking(move || read_message(&bytes)).await
+    else {
+        return (Vec::new(), Vec::new());
+    };
+    let mut sections = Vec::new();
+    for item in items {
+        if let Ok((kind, data)) = item.verdict
+            && let Some(text) = crate::mail_search::attachment_text(kind, &data).await
+        {
+            sections.push(crate::mail_search::Section {
+                file_name: Some(item.file_name),
+                text,
+            });
+        }
+    }
+    crate::mail_search::index(&headers.subject, &headers.text, sections)
+}
+
 pub(crate) async fn poll_forever(app: App, every: Duration) {
     if app.mail.file.all().is_empty() && app.mail.panel.is_none() {
         return;
@@ -1082,6 +1146,41 @@ impl Mail {
         ))
     }
 
+    /// The one partner tied to addresses of this sender's domain, as a candidate a person
+    /// confirms; none when the domain belongs to several partners or to none.
+    async fn domain_partner(
+        &self,
+        scope: (Uuid, Uuid),
+        address: &str,
+    ) -> mongodb::error::Result<Option<Uuid>> {
+        let address = address.to_lowercase();
+        let Some((_, domain)) = address.rsplit_once('@') else {
+            return Ok(None);
+        };
+        if domain.is_empty() || domain.len() > 253 {
+            return Ok(None);
+        }
+        let partners: Vec<String> = self
+            .senders
+            .distinct(
+                "partner_id",
+                doc! {
+                    "tenant_id": scope.0.to_string(),
+                    "organization_id": scope.1.to_string(),
+                    "address": { "$regex": format!("@{}$", regex_escape(domain)) },
+                },
+            )
+            .await?
+            .into_iter()
+            .filter_map(|id| id.as_str().map(str::to_owned))
+            .take(2)
+            .collect();
+        Ok(match partners.as_slice() {
+            [only] => Uuid::try_parse(only).ok(),
+            _ => None,
+        })
+    }
+
     /// Ties a recipient's or sender's address to a partner for later mail.
     pub(crate) async fn learn_sender(
         &self,
@@ -1176,6 +1275,17 @@ impl Mail {
                     confidence: Confidence::Medium,
                 },
             );
+        } else if let Some(partner) = self.domain_partner(scope, &headers.from).await? {
+            mail_match::add(
+                &mut candidates,
+                MailReference {
+                    kind: "partner".into(),
+                    id: Some(partner),
+                    number: None,
+                    source: Source::Domain,
+                    confidence: Confidence::Low,
+                },
+            );
         }
         Ok(Matched {
             references,
@@ -1183,6 +1293,16 @@ impl Mail {
             sender_known,
         })
     }
+}
+
+/// A literal for a regular expression: every character but letters and digits escaped.
+fn regex_escape(text: &str) -> String {
+    text.chars()
+        .flat_map(|c| {
+            let escape = !c.is_ascii_alphanumeric();
+            escape.then_some('\\').into_iter().chain(std::iter::once(c))
+        })
+        .collect()
 }
 
 fn sender_key(tenant: Uuid, organization: Uuid, address: &str) -> String {
@@ -2323,6 +2443,23 @@ async fn deliver(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_domain_is_matched_literally() {
+        assert_eq!(regex_escape("example.com"), "example\\.com");
+        assert_eq!(regex_escape("a-b.de"), "a\\-b\\.de");
+    }
+
+    #[tokio::test]
+    async fn an_older_stored_mail_gets_its_search_words_from_the_message() {
+        let eml = b"From: buyer@customer.example\r\nTo: sales@company.example\r\n\
+Subject: Anfrage SIM-663AD5F5\r\nMessage-ID: <a@customer.example>\r\n\
+Content-Type: text/plain; charset=utf-8\r\n\r\n2 St\xc3\xbcck | SPR-2003 | Zahnriemen\r\n";
+        let (sections, terms) = search_of(eml.to_vec()).await;
+        assert_eq!(sections.len(), 1);
+        assert!(terms.contains(&"sim-663ad5f5".to_owned()), "{terms:?}");
+        assert!(terms.contains(&"spr-2003".to_owned()), "{terms:?}");
+    }
 
     #[test]
     fn prints_the_invoice_xml_and_a_delivery_note_only_for_their_kinds() {
