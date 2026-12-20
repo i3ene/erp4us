@@ -1,6 +1,6 @@
 """Exercise Documents against real Sales, Procurement and Master Data reads.
 
-Preload synthetic Sales and supplier quotation snapshots so this proof can run
+Preload synthetic Sales snapshots so this proof can run
 without Compose DNS or a broker. The partner, purchase issuance, document links
 and versions go through the running owners' public operations.
 """
@@ -36,18 +36,12 @@ CONFIRM_WRITE = "procurement.purchase-order.confirmation.write"
 OWNER_ROUTES = {
     "sales-quotation": ("sales", "/v1/sales/quotations/{id}", ""),
     "sales-order": ("sales", "/v1/sales/orders/{id}", ""),
-    "supplier-quotation": (
-        "procurement", "/v1/procurement/supplier-quote-drafts/{id}", "/policy-versioned",
-    ),
-    "configured-supplier-quotation": (
-        "procurement", "/v1/procurement/supplier-quote-drafts/{id}/configured-units", "",
-    ),
     "purchase-order": ("procurement", "/v1/procurement/purchase-orders/{id}", ""),
     "partner": ("master-data", "/v1/partners/{id}", ""),
     "company-profile": ("master-data", "/v1/company-profile/{id}", ""),
 }
 OWNER_READS = (
-    "sales.quotation.read", "sales.order.read", "procurement.supplier-quote-draft.read",
+    "sales.quotation.read", "sales.order.read",
     "master-data.partner.read", "master-data.company-profile.read",
 )
 
@@ -60,7 +54,7 @@ def fixture_policy():
         grant["permissions"] += [
             *OWNER_READS, identity.PURCHASE_READ, identity.PURCHASE_ISSUE, CONFIRM_WRITE,
             "sales.quotation.draft.write", "sales.order.draft.create",
-            "procurement.supplier-quote-draft.write", "master-data.partner.details.write",
+            "master-data.partner.details.write",
             "master-data.company-profile.write",
         ]
     reader = principals[READER]["grants"][0]
@@ -126,6 +120,10 @@ def seed(mongo, uri, collection, record, dates=()):
           f"if (!db.getCollection({json.dumps(collection)}).insertOne(row).acknowledged) throw Error('seed failed');")
 
 
+EACH = dict(value="1", unit="EA")
+EUR25 = dict(amount="25.00", currency="EUR")
+
+
 def seed_sales(mongo, uri, partner):
     scope = dict(tenant_id=SCOPE[0], organization_id=SCOPE[1])
     address = dict(street="Fixture Road 1", postal_code="12345", city="Example", country="DE")
@@ -134,38 +132,22 @@ def seed_sales(mongo, uri, partner):
             contact="Fixture buyer", address=address, delivery_address=address,
             payment_days=30, currency="EUR", language="en",
         )),
-        line=dict(id=str(uuid4()), sku="MOTOR", product_revision="A", name="Motor",
-                  unit="EA", pieces="1", unit_price="25.00"),
-        currency="EUR", total="25.00",
+        lines=[dict(id=str(uuid4()), sku="MOTOR", product_revision="A", name="Motor",
+                    quantity=EACH, unit_price=dict(amount="25", currency="EUR", per=EACH), net=EUR25)],
+        currency="EUR", subtotal=EUR25, total=EUR25,
     )
-    fields = dict(customer_id=partner["id"], sku="MOTOR", product_revision="A", pieces="1")
+    line = dict(sku="MOTOR", product_revision="A", quantity=EACH)
     order, quote = str(uuid4()), str(uuid4())
-    base = dict(**scope, schema_version=1, created_by=identity.ACTOR)
+    base = dict(**scope, schema_version=2, created_by=identity.ACTOR)
     seed(mongo, uri, "orders", dict(
-        **base, input=dict(id=order, **fields),
+        **base, input=dict(id=order, customer_id=partner["id"], **line),
         draft=dict(id=order, status="draft", revision=1, created_at=DATE, **offer),
     ))
     seed(mongo, uri, "quotations", dict(
         **base, id=quote, revision=1, created_at=DATE, updated_at=DATE,
-        original_input=fields, original_offer=offer, offer=offer,
+        original_input=dict(customer_id=partner["id"], lines=[line]), original_offer=offer, offer=offer,
     ))
     return order, quote
-
-
-def seed_supplier_quotes(mongo, uri):
-    examples = Path("contracts/examples/procurement")
-    legacy = json.loads((examples / "supplier-quote-draft-v1.json").read_text())["saved_draft"]
-    configured = json.loads((examples / "supplier-quote-configured-units.json").read_text())
-    # The examples intentionally share an ID. The owner endpoints must resolve
-    # each namespace independently, even in the same scope.
-    for collection, draft in (
-        ("supplier_quote_drafts", legacy), ("configured_supplier_quote_drafts", configured),
-    ):
-        seed(mongo, uri, collection, dict(
-            tenant_id=SCOPE[0], organization_id=SCOPE[1], actor_id=identity.ACTOR,
-            recorded_at=DATE, schema_version=1, draft=draft,
-        ), ("recorded_at",))
-    return legacy["draft_id"]
 
 
 def issue_purchase(call, mongo, uri, order, supplier):
@@ -605,11 +587,9 @@ def main():
             assert profile["revision"] == 1 and profile["logo"] is None
             assert profile["bank"]["iban"] == "DE89370400440532013000"
             order, quote = seed_sales(mongo, internal["sales"], partner_key)
-            supplier_quote = seed_supplier_quotes(mongo, internal["procurement"])
             batch = issue_purchase(Client(buying), mongo, internal["procurement"], order, partner_key)
             purchase = batch["purchase_orders"][0]["purchase_order_id"]
-            ids = dict(zip(OWNER_ROUTES, (quote, order, supplier_quote, supplier_quote, purchase, partner["id"],
-                                       profile["id"]), strict=True))
+            ids = dict(zip(OWNER_ROUTES, (quote, order, purchase, partner["id"], profile["id"]), strict=True))
             ports = {"master-data": md_port, "sales": sales, "procurement": buying}
             config = {}
             for kind, (service, path, read_suffix) in OWNER_ROUTES.items():
