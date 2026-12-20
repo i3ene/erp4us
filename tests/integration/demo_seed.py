@@ -6,6 +6,7 @@ import os
 import subprocess
 import sys
 import time
+from urllib.parse import quote
 
 from identity_fixture import DEMO_SEED_SUBJECT, DEMO_TENANT, ORGANIZATION, OTHER_ORGANIZATION, token
 from machine_builder import SEED
@@ -53,7 +54,7 @@ def check(profile, summary):
                        ("price_history_articles", 6), ("supplier_invoices", 6), ("export_runs", 2),
                        ("stock_corrections", 1), ("classes", 3), ("classified_articles", 12),
                        ("articles_by_unit", 5), ("lifecycle_changes", 2), ("bom_revisions", 10),
-                       ("versions_spare_parts_only", 1), ("orders_unconfirmed", 1), ("quotations_to_convert", 1),
+                       ("versions_spare_parts_only", 1), ("quotations_to_convert", 1),
                        ("goods_receipts_partial", 2)):
         assert history.get(key, 0) >= least, (profile, key, history)
     attention = read(PROCUREMENT, "/v1/procurement/order-purchase-orders/attention-today")
@@ -62,6 +63,10 @@ def check(profile, summary):
     assert sorted(item["status"] for item in checked) == [
         "approved", "approved", "disputed", "exception", "matched", "paid"], checked
     assert [item["overdue"] for item in checked if item["status"] == "approved"].count(True) == 1, checked
+    numbers = [item["invoice"]["number"] for item in checked]
+    unique = next(item for item in checked if numbers.count(item["invoice"]["number"]) == 1)
+    by_number = read(PROCUREMENT, f"/v1/procurement/supplier-invoices/by-number/{quote(unique['invoice']['number'], safe='')}")
+    assert by_number["id"] == unique["id"], by_number
     deviation = next(item for item in checked if item["status"] == "exception")["check"]["deviations"]
     assert [d["code"] for d in deviation] == ["price"], deviation
     assert len(read(PROCUREMENT, "/v1/procurement/supplier-invoices/open-items")["items"]) == 2, "approved, unpaid"
@@ -74,7 +79,8 @@ def check(profile, summary):
     # The order board suggests a next step of each kind the data allows without back-dating.
     board = read(SALES, "/v1/sales/board/sales-order")
     steps = {(card.get("next_step") or {}).get("key", "").rsplit(".", 1)[-1] for card in board["items"]}
-    expected = {"confirm", "order-part", "issue-purchase-order", "expedite-purchase-order", "chase-purchase-order",
+    # Orders from quotations are confirmed at once, so no card waits for confirmation.
+    expected = {"order-part", "issue-purchase-order", "expedite-purchase-order", "chase-purchase-order",
                 "await-goods", "ship", "invoice", "await-payment"}
     assert expected <= steps, (profile, sorted(expected - steps), board.get("incomplete"))
     orders = history["orders"]
