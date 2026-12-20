@@ -177,6 +177,12 @@ pub(crate) struct MailRecord {
     /// Received mail: its type, step, suggested priority and summary.
     #[serde(default)]
     pub(crate) analysis: Option<crate::mail_analysis::Analysis>,
+    /// Received mail: its text and the text of its accepted attachments, for the search.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) search: Vec<crate::mail_search::Section>,
+    /// The words of `search`, for the exact lookup.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) search_terms: Vec<String>,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -411,6 +417,12 @@ impl Mail {
                     scope(doc! { "message_id": 1 }),
                     false,
                     "mail_message_id_v1",
+                    None,
+                ),
+                index(
+                    scope(doc! { "search_terms": 1, "created_at": -1 }),
+                    false,
+                    "mail_search_v1",
                     None,
                 ),
                 index(
@@ -944,6 +956,7 @@ async fn known(
     app.mail
         .messages
         .find_one(filter)
+        .projection(crate::mail_search::without_search())
         .await
         .map(|found| found.is_some())
         .map_err(|_| STORAGE_DOWN)
@@ -957,6 +970,8 @@ struct Received {
     size_bytes: usize,
     sha256: String,
     reason: Option<String>,
+    /// The text of the accepted attachments, by file name.
+    sections: Vec<crate::mail_search::Section>,
 }
 
 /// Received mail matched to records, in the order thread, number, sender.
@@ -981,6 +996,7 @@ impl Mail {
         let earlier: Vec<MailRecord> = self
             .messages
             .find(filter)
+            .projection(crate::mail_search::without_search())
             .limit(20)
             .await?
             .try_collect()
@@ -1017,6 +1033,7 @@ impl Mail {
         let found = self
             .messages
             .find_one(filter)
+            .projection(crate::mail_search::without_search())
             .sort(doc! { "created_at": -1 })
             .await?;
         Ok(found.and_then(|record| {
@@ -1055,7 +1072,14 @@ impl Mail {
         let mut filter = scoped(scope.0, scope.1);
         filter.insert("addresses", address);
         filter.insert("direction", OUTBOUND);
-        Ok((None, self.messages.find_one(filter).await?.is_some()))
+        Ok((
+            None,
+            self.messages
+                .find_one(filter)
+                .projection(crate::mail_search::without_search())
+                .await?
+                .is_some(),
+        ))
     }
 
     /// Ties a recipient's or sender's address to a partner for later mail.
@@ -1242,6 +1266,11 @@ async fn insert_inbound(app: &App, mailbox: &Mailbox, mail: Received) -> Result<
         mail.state == SKIPPED,
         app.mail.analyzer.is_some(),
     );
+    let (search, search_terms) = if mail.state == SKIPPED {
+        (Vec::new(), Vec::new())
+    } else {
+        crate::mail_search::index(&headers.subject, &headers.text, mail.sections)
+    };
     let mut history = vec![HistoryEntry::system(
         "received",
         Some(format!("mailbox {}", mailbox.id)),
@@ -1310,6 +1339,8 @@ async fn insert_inbound(app: &App, mailbox: &Mailbox, mail: Received) -> Result<
         handoffs: crate::mail_work::handoffs_for(&mail.attachments, &mailbox.purposes),
         events: Vec::new(),
         analysis: Some(analysis),
+        search,
+        search_terms,
     };
     let mut record = record;
     record.events = crate::mail_work::intake_events(&record);
@@ -1352,6 +1383,7 @@ async fn store_skipped(
             reason: Some(format!(
                 "The mail is larger than the {limit} MB limit and was not taken; it stays in the mailbox"
             )),
+            sections: Vec::new(),
         },
     )
     .await
@@ -1369,12 +1401,19 @@ async fn store_inbound(app: &App, mailbox: &Mailbox, bytes: Vec<u8>) -> Result<(
         return Ok(());
     }
     let mut attachments = Vec::with_capacity(items.len());
+    let mut sections = Vec::new();
     for item in items {
         attachments.push(match item.verdict {
             Ok((kind, data)) => {
                 put_object(app, tenant, organization, kind.media_type(), &data)
                     .await
                     .map_err(|_| STORAGE_DOWN)?;
+                if let Some(text) = crate::mail_search::attachment_text(kind, &data).await {
+                    sections.push(crate::mail_search::Section {
+                        file_name: Some(item.file_name.clone()),
+                        text,
+                    });
+                }
                 Attachment {
                     status: Some(ACCEPTED.into()),
                     kind: Some(kind.name().into()),
@@ -1403,6 +1442,7 @@ async fn store_inbound(app: &App, mailbox: &Mailbox, bytes: Vec<u8>) -> Result<(
             size_bytes: bytes.len(),
             sha256: content::sha256_hex(&bytes),
             reason: None,
+            sections,
         },
     )
     .await
@@ -1523,6 +1563,7 @@ pub(crate) async fn list(
         .mail
         .messages
         .find(filter)
+        .projection(crate::mail_search::without_search())
         .sort(doc! { "created_at": -1, "_id": -1 })
         .limit(limit)
         .max_time(Duration::from_secs(5))
@@ -1559,6 +1600,7 @@ pub(crate) async fn record(app: &App, scope: Scope, id: &str) -> Reply<MailRecor
     app.mail
         .messages
         .find_one(filter)
+        .projection(crate::mail_search::without_search())
         .await
         .map_err(db_error)?
         .ok_or_else(not_found)
@@ -2075,6 +2117,8 @@ pub(crate) async fn send(
         handoffs: Vec::new(),
         events: Vec::new(),
         analysis: None,
+        search: Vec::new(),
+        search_terms: Vec::new(),
     };
     match app.mail.messages.insert_one(&record).await {
         Ok(_) => {}
@@ -2177,7 +2221,12 @@ async fn attachment(
 async fn by_command(app: &App, scope: Scope, command_id: &str) -> Reply<Option<MailRecord>> {
     let mut filter = scoped(scope.tenant, scope.organization);
     filter.insert("command_id", command_id);
-    app.mail.messages.find_one(filter).await.map_err(db_error)
+    app.mail
+        .messages
+        .find_one(filter)
+        .projection(crate::mail_search::without_search())
+        .await
+        .map_err(db_error)
 }
 
 /// The same command again: a sent mail is returned as it is; only a failed one is sent again.
