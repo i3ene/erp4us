@@ -14,8 +14,8 @@ from inventory_stock_threshold import inventory_http
 from inventory_warehouses import request
 from stock_run_workflow import SUPERVISOR, POSTER, PEER_DENIED
 
-DEFINITIONS = "/v2/manufacturing/measured-definitions"
-RUNS = "/v2/manufacturing/measured-runs"
+DEFINITIONS = "/v1/manufacturing/measured-definitions"
+RUNS = "/v1/manufacturing/measured-runs"
 STEP = "0.125"
 BOARD = "KG-BOARD"
 RESIDUE = "KG-RESIDUE"
@@ -167,7 +167,7 @@ def prove(call, md, mfg_port, binary, env, mongo, internal_uris):
     with inventory_http(binary, {**env, "INVENTORY_STOCK_RUN_MANUFACTURING_PEER": f"127.0.0.1:{mfg_port}"},
                         shutdown_signal=signal.SIGTERM) as port:
         def exact(path, status, **kwargs):
-            return request(port, path, status, version=2, **({"subject": POSTER} | kwargs))
+            return request(port, path, status, **({"subject": POSTER} | kwargs))
 
         warehouse = request(port, "/warehouses", 201, method="POST", subject=POSTER,
                             body={"code": "MEASURED", "name": "Measured stock proof"})[1]["id"]
@@ -334,10 +334,10 @@ def recover_inventory(binary, env, measured):
     with inventory_http(binary, env, shutdown_signal=signal.SIGTERM) as port:
         for record, posting in measured[1]:
             path = f"/measured-runs/{record['run_id']}/posting"
-            assert request(port, path, 200, subject=POSTER, version=2)[1] == posting
-            assert request(port, path, 200, method="POST", subject=POSTER, version=2)[1] == posting
+            assert request(port, path, 200, subject=POSTER)[1] == posting
+            assert request(port, path, 200, method="POST", subject=POSTER)[1] == posting
         path = balance_path(warehouse, PRODUCT, "B")
-        assert request(port, path, 200, subject=POSTER, version=2)[1] == balances("94.75", "94.75")
+        assert request(port, path, 200, subject=POSTER)[1] == balances("94.75", "94.75")
         threshold = request(port, f"/warehouses/{warehouse}/stock-threshold?unit=EA&threshold=10",
                             200, subject=POSTER)[1]
         assert [(row["sku"], row["available"]) for row in threshold["rows"]] == [("EA-COMPAT", "4")]
