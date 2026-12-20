@@ -4,18 +4,20 @@
 //! gateway) itself, configured by the operator in a JSON file named by
 //! `DOCUMENTS_EMBEDDING_CONFIG`. The bearer token, when needed, is read from
 //! its own file; neither the token nor text is ever logged. Without the file,
-//! search ranks by keywords only.
+//! search ranks by keywords only. The gateway is reached like for mail analysis
+//! (see `model_endpoint`), by address or by a host name resolved before each call.
+use crate::model_endpoint::{Endpoint, Gateway, Route, Shape, read_file};
 use nabs_model_adapter::v1::{
-    CallBudget, ModelAdapter, ModelOutcome, ModelOutput, ModelRequest, OpenAiProvider, TrustedHttps,
+    CallBudget, MAX_EMBEDDING_DIMENSIONS, ModelOutcome, ModelOutput, ModelRequest,
 };
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use std::{
     future::pending,
-    io::{self, Read},
-    net::{IpAddr, SocketAddr},
+    io,
     num::{NonZeroU16, NonZeroU32},
     path::{Path, PathBuf},
+    sync::atomic::{AtomicU16, Ordering},
     time::Duration,
 };
 use tokio::time::Instant;
@@ -28,7 +30,9 @@ const MAX_INPUT_BYTES: usize = 8 * 1024;
 struct Config {
     endpoint: Endpoint,
     model: String,
-    dimensions: u16,
+    /// The vector size; learned from the model's first answer when not configured.
+    #[serde(default)]
+    dimensions: Option<NonZeroU16>,
     max_input_tokens: NonZeroU32,
     secret_file: Option<PathBuf>,
     /// Bump to rebuild every vector without changing the model.
@@ -40,25 +44,13 @@ fn default_index_version() -> String {
     "1".into()
 }
 
-#[derive(Deserialize)]
-#[serde(untagged)]
-enum Endpoint {
-    Loopback(SocketAddr),
-    Https(HttpsEndpoint),
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct HttpsEndpoint {
-    origin: String,
-    connect_ip: IpAddr,
-    ca_file: PathBuf,
-}
-
 pub(crate) struct Embedder {
-    adapter: ModelAdapter<OpenAiProvider>,
+    gateway: Gateway,
     budget: CallBudget,
-    key: String,
+    model: String,
+    index_version: String,
+    /// The vector size: configured, or that of the latest answer (0 until the first).
+    dimensions: AtomicU16,
 }
 
 /// Why one embedding could not be made.
@@ -74,43 +66,20 @@ fn invalid(what: &str) -> io::Error {
     io::Error::other(format!("Invalid Documents embedding configuration: {what}"))
 }
 
-fn read_file(path: &Path, max_bytes: u64) -> io::Result<Vec<u8>> {
-    if !path.is_absolute() {
-        return Err(invalid("file paths must be absolute"));
-    }
-    let mut bytes = Vec::new();
-    std::fs::File::open(path)
-        .map_err(|_| invalid("a referenced file cannot be read"))?
-        .take(max_bytes + 1)
-        .read_to_end(&mut bytes)?;
-    if bytes.len() as u64 > max_bytes {
-        return Err(invalid("a referenced file is too large"));
-    }
-    Ok(bytes)
-}
-
-fn secret(path: &Path) -> io::Result<String> {
-    let text = String::from_utf8(read_file(path, 4096)?).map_err(|_| invalid("secret"))?;
-    let text = text.strip_suffix('\n').unwrap_or(&text);
-    let text = text.strip_suffix('\r').unwrap_or(text);
-    if text.is_empty() || !text.bytes().all(|byte| byte.is_ascii_graphic()) {
-        return Err(invalid("secret"));
-    }
-    Ok(text.to_owned())
-}
-
 impl Embedder {
     pub(crate) fn from_env() -> io::Result<Option<Self>> {
-        let Some(path) = std::env::var_os("DOCUMENTS_EMBEDDING_CONFIG") else {
+        // Unset, empty or `off`: keywords only, as for the mail analysis.
+        let Some(path) = std::env::var_os("DOCUMENTS_EMBEDDING_CONFIG")
+            .filter(|path| !path.is_empty() && path != "off")
+        else {
             return Ok(None);
         };
-        let bytes = read_file(Path::new(&path), 16 * 1024)?;
+        let bytes = read_file(Path::new(&path), 16 * 1024, invalid)?;
         let config: Config = serde_json::from_slice(&bytes).map_err(|_| invalid("syntax"))?;
         Self::new(config).map(Some)
     }
 
     fn new(config: Config) -> io::Result<Self> {
-        let dimensions = NonZeroU16::new(config.dimensions).ok_or_else(|| invalid("dimensions"))?;
         if config.index_version.is_empty()
             || config.index_version.len() > 64
             || !config
@@ -120,59 +89,52 @@ impl Embedder {
         {
             return Err(invalid("index_version"));
         }
-        let token = config.secret_file.as_deref().map(secret).transpose()?;
-        let profile = "documents-embedding".to_owned();
-        let provider = match config.endpoint {
-            Endpoint::Loopback(address) => OpenAiProvider::new(
-                address,
-                profile,
-                config.model.clone(),
-                config.max_input_tokens,
-                token.as_deref(),
-            ),
-            Endpoint::Https(https) => {
-                let ca = read_file(&https.ca_file, 16 * 1024)?;
-                let token = token.ok_or_else(|| invalid("HTTPS needs secret_file"))?;
-                let endpoint = TrustedHttps::new(&https.origin, https.connect_ip, ca)
-                    .map_err(|_| invalid("endpoint"))?;
-                OpenAiProvider::new_https(
-                    endpoint,
-                    profile,
-                    config.model.clone(),
-                    config.max_input_tokens,
-                    &token,
-                )
-            }
-        }
-        .map_err(|_| invalid("endpoint, model or secret"))?
-        .into_embedding(dimensions);
-        // The index is tied to the model, its dimension and the operator's index version.
-        let key: String = Sha256::digest(
-            format!(
-                "{}\n{}\n{}",
-                config.model, config.dimensions, config.index_version
-            )
-            .as_bytes(),
-        )
-        .iter()
-        .take(16)
-        .map(|byte| format!("{byte:02x}"))
-        .collect();
+        let gateway = Gateway::new(
+            config.endpoint,
+            Route {
+                profile: "documents-embedding",
+                model: config.model.clone(),
+                max_input_tokens: config.max_input_tokens,
+                secret_file: config.secret_file.as_deref(),
+                shape: Shape::Embedding(config.dimensions),
+            },
+            invalid,
+        )?;
+        let largest = config
+            .dimensions
+            .map_or(MAX_EMBEDDING_DIMENSIONS, NonZeroU16::get);
         Ok(Self {
-            adapter: ModelAdapter::Enabled(provider),
+            gateway,
             budget: CallBudget {
                 max_input_bytes: MAX_INPUT_BYTES,
-                max_output_bytes: usize::from(config.dimensions) * size_of::<f32>(),
+                max_output_bytes: usize::from(largest) * size_of::<f32>(),
                 max_input_tokens: config.max_input_tokens.get(),
                 max_output_tokens: 1,
             },
-            key,
+            model: config.model,
+            index_version: config.index_version,
+            dimensions: AtomicU16::new(config.dimensions.map_or(0, NonZeroU16::get)),
         })
     }
 
-    /// Identifies vectors made by this model configuration.
-    pub(crate) fn key(&self) -> &str {
-        &self.key
+    /// Identifies vectors of this size made by this model configuration: the index is tied
+    /// to the model, the vector size and the operator's index version.
+    pub(crate) fn key_for(&self, dimensions: usize) -> String {
+        Sha256::digest(format!("{}\n{}\n{}", self.model, dimensions, self.index_version).as_bytes())
+            .iter()
+            .take(16)
+            .map(|byte| format!("{byte:02x}"))
+            .collect()
+    }
+
+    /// The key of the vectors the model makes now; without a configured size, one call
+    /// learns it first.
+    pub(crate) async fn key(&self, limit: Duration) -> Result<String, Failure> {
+        let mut dimensions = usize::from(self.dimensions.load(Ordering::Relaxed));
+        if dimensions == 0 {
+            dimensions = self.embed("vector size", limit).await?.len();
+        }
+        Ok(self.key_for(dimensions))
     }
 
     pub(crate) async fn embed(&self, text: &str, limit: Duration) -> Result<Vec<f32>, Failure> {
@@ -180,8 +142,9 @@ impl Embedder {
         while !text.is_char_boundary(end) {
             end -= 1;
         }
-        let outcome = self
-            .adapter
+        // The gateway's host name does not resolve yet: try again later.
+        let adapter = self.gateway.connect().await.ok_or(Failure::Unavailable)?;
+        let outcome = adapter
             .execute(
                 ModelRequest::Embed { text: &text[..end] },
                 self.budget,
@@ -191,7 +154,19 @@ impl Embedder {
             .await;
         match outcome {
             Ok(ModelOutcome::Model(response)) => match response.output {
-                ModelOutput::Embedding(vector) => Ok(vector),
+                ModelOutput::Embedding(vector) => {
+                    // At most MAX_EMBEDDING_DIMENSIONS, checked by the adapter.
+                    let size = u16::try_from(vector.len()).map_err(|_| Failure::Rejected)?;
+                    let previous = self.dimensions.swap(size, Ordering::Relaxed);
+                    if previous != 0 && previous != size {
+                        tracing::warn!(
+                            previous,
+                            size,
+                            "The embedding model's vector size changed; passages are embedded again"
+                        );
+                    }
+                    Ok(vector)
+                }
                 _ => Err(Failure::Rejected),
             },
             Ok(ModelOutcome::DeterministicFallback(_)) => Err(Failure::Unavailable),
@@ -210,17 +185,18 @@ mod tests {
 
     #[test]
     fn the_index_key_follows_model_dimensions_and_version() {
-        let a =
-            r#"{"endpoint":"127.0.0.1:9","model":"embed-a","dimensions":8,"max_input_tokens":512}"#;
-        let key = config(a).expect("valid").key().to_owned();
+        let a = r#"{"endpoint":"127.0.0.1:9","model":"embed-a","max_input_tokens":512}"#;
+        let key = config(a).expect("valid").key_for(8);
         assert_eq!(key.len(), 32);
-        assert_eq!(config(a).expect("valid").key(), key);
+        // A configured size gives the same key as a learned one.
+        let sized = a.replace("512}", "512,\"dimensions\":8}");
+        assert_eq!(config(&sized).expect("valid").key_for(8), key);
+        assert_ne!(config(a).expect("valid").key_for(16), key);
         for other in [
             a.replace("embed-a", "embed-b"),
-            a.replace("\"dimensions\":8", "\"dimensions\":16"),
             a.replace("512}", "512,\"index_version\":\"2\"}"),
         ] {
-            assert_ne!(config(&other).expect("valid").key(), key, "{other}");
+            assert_ne!(config(&other).expect("valid").key_for(8), key, "{other}");
         }
     }
 
@@ -236,6 +212,24 @@ mod tests {
             r#"{"endpoint":"127.0.0.1:9","model":"m","dimensions":8,"max_input_tokens":512,"api_key":"x"}"#,
         ] {
             assert!(config(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn reaches_the_gateway_by_address_or_by_name() {
+        let https = |connect: &str| {
+            format!(
+                r#"{{"endpoint":{{"origin":"https://gateway.internal:4000",{connect}"ca_file":"/nonexistent/ca.der"}},"model":"m","dimensions":8,"max_input_tokens":512}}"#
+            )
+        };
+        let error = |connect: &str| config(&https(connect)).err().expect(connect).to_string();
+        assert!(error("").contains("connect_ip or connect_host"));
+        // Either one is accepted; the files are checked next.
+        for connect in [
+            r#""connect_host":"model-gateway","#,
+            r#""connect_ip":"10.0.0.5","#,
+        ] {
+            assert!(error(connect).contains("cannot be read"), "{connect}");
         }
     }
 }
