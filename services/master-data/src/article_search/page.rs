@@ -2,7 +2,9 @@ use super::{Query, Rank};
 use crate::{
     domain::{ArticleSummary, Scope, validate_article_name, validate_sku},
     http::{problem, unavailable},
-    store::{ARTICLE_SKU_INDEX, SEARCH_INDEX, SEARCH_KEYS, SEARCH_NAME_INDEX, Store},
+    store::{
+        ARTICLE_SKU_INDEX, ATTRIBUTE_TEXT, SEARCH_INDEX, SEARCH_KEYS, SEARCH_NAME_INDEX, Store,
+    },
 };
 use axum::{
     Extension, Json,
@@ -58,6 +60,8 @@ pub(crate) struct PageQuery {
     sort: Sort,
     limit: u8,
     after: Option<(Rank, Position)>,
+    /// A position whose SKU and name do not match: found through a text attribute value.
+    unranked: Option<Position>,
     filter: Document,
 }
 
@@ -78,21 +82,27 @@ impl PageQuery {
         if !(1..=50).contains(&limit) {
             return Err(InvalidPage::PositionOrLimit);
         }
-        let after = after
-            .map(|position| {
+        let mut unranked = None;
+        let after = match after {
+            None => None,
+            Some(position) => {
                 validate_sku(&position.sku).map_err(|_| InvalidPage::PositionOrLimit)?;
                 validate_article_name(&position.name).map_err(|_| InvalidPage::PositionOrLimit)?;
-                let rank = query
-                    .rank_fields(&position.sku, &position.name)
-                    .ok_or(InvalidPage::PositionOrLimit)?;
-                Ok((rank, position))
-            })
-            .transpose()?;
+                match query.rank_fields(&position.sku, &position.name) {
+                    Some(rank) => Some((rank, position)),
+                    None => {
+                        unranked = Some(position);
+                        None
+                    }
+                }
+            }
+        };
         Ok(Self {
             query,
             sort,
             limit,
             after,
+            unranked,
             filter: Document::new(),
         })
     }
@@ -186,14 +196,49 @@ pub(crate) struct Hit {
     pub(crate) assignment: Option<crate::classification::AssignedRevision>,
     #[serde(default)]
     pub(crate) management: Option<crate::article_management::Management>,
+    #[serde(default)]
+    pub(crate) texts: Vec<String>,
+}
+
+/// Ranks a position found through a text attribute value with the Article's stored values.
+/// A position that no longer matches at all is refused like any other invalid position.
+async fn rank_position(
+    store: &Store,
+    scope: Scope,
+    search: &mut PageQuery,
+) -> error::Result<Result<(), InvalidPage>> {
+    let Some(position) = search.unranked.take() else {
+        return Ok(Ok(()));
+    };
+    let mut selector = Store::scope_selector(scope);
+    selector.insert("sku", &position.sku);
+    let texts = store
+        .articles()
+        .clone_with_type::<Document>()
+        .find_one(selector)
+        .projection(doc! { ATTRIBUTE_TEXT: 1 })
+        .await?
+        .map(|row| crate::store::attribute_texts(&row))
+        .unwrap_or_default();
+    let Some(rank) = search
+        .query
+        .rank_with(&position.sku, &position.name, &texts)
+    else {
+        return Ok(Err(InvalidPage::PositionOrLimit));
+    };
+    search.after = Some((rank, position));
+    Ok(Ok(()))
 }
 
 pub(crate) async fn read_page(
     store: &Store,
     scope: Scope,
-    search: PageQuery,
+    mut search: PageQuery,
     assignment_lookup: Option<Document>,
-) -> error::Result<Page<Hit>> {
+) -> error::Result<Result<Page<Hit>, InvalidPage>> {
+    if let Err(invalid) = rank_position(store, scope, &mut search).await? {
+        return Ok(Err(invalid));
+    }
     // Rank lanes and joins observe a single snapshot within this page. The
     // next HTTP request takes its own snapshot and needs no server state.
     let mut session = store
@@ -226,6 +271,7 @@ pub(crate) async fn read_page(
             "article": { "_id": "$_id", "sku": "$sku", "name": "$name", "revision": "$revision" },
             "assignment": 1,
             "management": "$management",
+            "texts": { "$ifNull": [format!("${ATTRIBUTE_TEXT}"), []] },
         }});
         let mut cursor = store
             .articles()
@@ -240,7 +286,11 @@ pub(crate) async fn read_page(
             .await?;
         while cursor.advance(&mut session).await? {
             let hit = cursor.deserialize_current()?;
-            let Some(actual) = search.query.rank(&hit.article) else {
+            let Some(actual) =
+                search
+                    .query
+                    .rank_with(&hit.article.sku, &hit.article.name, &hit.texts)
+            else {
                 continue;
             };
             if rank.is_some_and(|rank| rank != actual) {
@@ -251,20 +301,20 @@ pub(crate) async fn read_page(
                     sku: last.article.sku.clone(),
                     name: last.article.name.clone(),
                 });
-                return Ok(Page {
+                return Ok(Ok(Page {
                     items,
                     next_after,
                     truncated: false,
-                });
+                }));
             }
             items.push(hit);
         }
     }
-    Ok(Page {
+    Ok(Ok(Page {
         items,
         next_after: None,
         truncated: false,
-    })
+    }))
 }
 
 pub(crate) async fn search(
@@ -305,12 +355,16 @@ pub(crate) async fn search(
     )
     .await
     {
-        Ok(Ok(page)) => Json(Page {
+        Ok(Ok(Ok(page))) => Json(Page {
             items: page.items.into_iter().map(|hit| hit.article).collect(),
             next_after: page.next_after,
             truncated: page.truncated,
         })
         .into_response(),
+        Ok(Ok(Err(_))) => problem(
+            StatusCode::BAD_REQUEST,
+            "Invalid Article search position or limit",
+        ),
         Ok(Err(error)) => unavailable("page_article_search", error),
         Err(error) => unavailable("page_article_search", error::Error::custom(error)),
     }
