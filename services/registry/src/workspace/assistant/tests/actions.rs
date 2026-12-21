@@ -24,7 +24,7 @@ const APPLIED_IMPORT_ID: &str = "00000000-0000-4000-8000-0000000000f2";
 const STOCK_IMPORT_ID: &str = "00000000-0000-4000-8000-0000000000f4";
 const SHIPPED_ORDER_ID: &str = "00000000-0000-4000-8000-0000000000c5";
 const SECOND_LINE_ID: &str = "00000000-0000-4000-8000-0000000000c6";
-const WRITERS: [&str; 23] = [
+const WRITERS: [&str; 22] = [
     "sales.invoice.read",
     "sales.quotation.draft.write",
     "sales.quotation.read",
@@ -41,7 +41,6 @@ const WRITERS: [&str; 23] = [
     "inventory.purchase-receipt.write",
     "inventory.shipment.write",
     "inventory.stock-threshold.read",
-    "inventory.material-plan.read",
     "master-data.import.check",
     "master-data.import.apply",
     "inventory.stock-correction.write",

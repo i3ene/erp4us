@@ -6,8 +6,6 @@ use super::{
 };
 use crate::{
     Scope,
-    budget_policy::JsonObject,
-    material_plan::{canonical_id, canonical_uuid},
     order_purchasing::{
         Availability, Proposal, UnresolvedPart, availability, document, owners, propose,
         store::{
@@ -16,6 +14,8 @@ use crate::{
         },
     },
     partners,
+    wire::JsonObject,
+    wire::{canonical_id, canonical_uuid},
 };
 use axum::{
     Json, Router,
@@ -73,6 +73,10 @@ pub(super) fn routes() -> Router<Api> {
         .route(
             "/v1/procurement/order-purchase-orders/{id}",
             get(read_order),
+        )
+        .route(
+            "/v1/procurement/order-purchase-orders/{id}/document-attach-check",
+            get(check_document_attachment),
         )
         .route(
             "/v1/procurement/order-purchase-orders/by-number/{number}",
@@ -277,7 +281,7 @@ async fn create_drafts(
                 before(deadline)?;
                 api.order_purchases
                     .create_drafts(
-                        api.terms.guard(),
+                        &api.guard,
                         (scope, actor, command.command_id),
                         Basis::Order(order_id, basis),
                         (proposal.purchase_orders, proposal.unresolved),
@@ -318,6 +322,8 @@ struct ListQuery {
     overdue: Option<bool>,
     unconfirmed: Option<bool>,
     purchase_order_number: Option<String>,
+    /// Only orders with a line of this article.
+    sku: Option<String>,
     /// Only orders carrying this tag (any case).
     tag: Option<String>,
     after: Option<String>,
@@ -390,6 +396,10 @@ async fn list(
             .purchase_order_number
             .as_deref()
             .is_some_and(|number| !purchase_order_number(number))
+        || query
+            .sku
+            .as_deref()
+            .is_some_and(|sku| !nabs_article_code::is_valid(sku))
     {
         return Err(StatusCode::BAD_REQUEST);
     }
@@ -405,6 +415,7 @@ async fn list(
     };
     let selection = Selection {
         purchase_order_number: query.purchase_order_number,
+        sku: query.sku,
         ids,
         sales_order_id: query.sales_order_id.as_deref().map(id).transpose()?,
         supplier_id: query.supplier_id.as_deref().map(id).transpose()?,
@@ -488,6 +499,26 @@ async fn read_order(
             api.order_purchases.with_tags(scope, &mut order).await?;
             let [order] = order;
             Ok(Json(order))
+        },
+    )
+    .await
+}
+
+/// Documents asks this before it links a file to the purchase order: the caller must be allowed
+/// to issue purchase orders in this scope, and the order must exist there.
+async fn check_document_attachment(
+    State(api): State<Api>,
+    headers: HeaderMap,
+    Path(order): Path<String>,
+) -> Result<StatusCode, StatusCode> {
+    let scope: Scope = purchase_identity(&api.auth, &headers, true)?.into();
+    let order = id(&order)?;
+    bounded(
+        &api.operations.clone(),
+        Instant::now() + LOOKUP_TIMEOUT,
+        async move {
+            api.order_purchases.get(scope, order, today()).await?;
+            Ok(StatusCode::NO_CONTENT)
         },
     )
     .await
@@ -709,8 +740,8 @@ async fn change(
         let order = api
             .order_purchases
             .change(
-                api.terms.guard(),
-                api.terms.purchases(),
+                &api.guard,
+                &api.numbers,
                 scope,
                 (identity.actor, name),
                 order,
@@ -839,6 +870,7 @@ mod tests {
         assert!(!parse("overdue=yes"));
         assert!(parse("purchase_order_number=PO-00000007"));
         assert!(purchase_order_number("PO-00000007"));
+        assert!(parse("sku=NM-MOTOR&state=issued"));
         assert!(!purchase_order_number("PO-7") && !purchase_order_number("SQ-00000007"));
     }
 

@@ -100,14 +100,8 @@ fn access(key: &str) -> Result<Access, StatusCode> {
         "sales-orders.fulfillment" => Company("sales.order.read", &[RESERVATION]),
         "sales-quotations" | "sales-quotations.lines" => Company("sales.quotation.read", &[]),
         "sales-invoices" => Company("sales.invoice.read", &[]),
-        "purchase-orders.issued" | "purchase-orders.sales-stock" | "purchase-orders.lines" => {
-            Company(PURCHASE, &[])
-        }
+        "purchase-orders.sales-stock" | "purchase-orders.lines" => Company(PURCHASE, &[]),
         "goods-receipt" | "goods-receipt.lines" => Company(PURCHASE, &[RESERVATION]),
-        "planned-quotes" => Company(
-            "procurement.supplier-quote-draft.read",
-            &["procurement.proposal.read"],
-        ),
         "reorder" => Company(PURCHASE, &[RESERVATION, ARTICLE, PARTNER]),
         "warehouses" => Company("inventory.warehouse.read", &[]),
         "warehouse-stock" => Company(STOCK, &["inventory.warehouse-stock.directory.read"]),

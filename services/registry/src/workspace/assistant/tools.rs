@@ -38,7 +38,6 @@ pub(super) enum Tool {
     PartnerSearch,
     PartnerGet,
     StockBelow,
-    MaterialShortages,
     SalesOrderByNumber,
     /// Where a Sales order stands, as the order board and the order file show it.
     SalesOrderStage,
@@ -75,25 +74,16 @@ pub(super) enum Tool {
 #[derive(Clone, Copy)]
 pub(super) struct Context {
     pub(super) warehouse: Option<Uuid>,
-    pub(super) shortage: Option<ShortageSelection>,
-}
-
-#[derive(Clone, Copy)]
-pub(in crate::workspace) struct ShortageSelection {
-    pub(in crate::workspace) order_id: Uuid,
-    pub(in crate::workspace) line_id: Uuid,
-    pub(in crate::workspace) plan_id: Uuid,
 }
 
 impl Tool {
-    pub(super) const ALL: [Self; 31] = [
+    pub(super) const ALL: [Self; 30] = [
         Self::ArticleSearch,
         Self::ArticleBySku,
         Self::ArticleGet,
         Self::PartnerSearch,
         Self::PartnerGet,
         Self::StockBelow,
-        Self::MaterialShortages,
         Self::SalesOrderByNumber,
         Self::SalesOrderStage,
         Self::OrderAvailability,
@@ -128,7 +118,6 @@ impl Tool {
             Self::PartnerSearch => "partner_search",
             Self::PartnerGet => "partner_get",
             Self::StockBelow => "stock_below",
-            Self::MaterialShortages => "material_shortages",
             Self::SalesOrderByNumber => "sales_order_by_number",
             Self::SalesOrderStage => "sales_order_stage",
             Self::OrderAvailability => "order_availability",
@@ -185,7 +174,6 @@ impl Tool {
             Self::ArticleSearch | Self::ArticleBySku | Self::ArticleGet => Catalog::Article,
             Self::PartnerSearch | Self::PartnerGet => Catalog::Partner,
             Self::StockBelow => Catalog::Stock,
-            Self::MaterialShortages => Catalog::Shortage,
             Self::SalesOrderByNumber | Self::SalesOrderStage => Catalog::SalesOrder,
             Self::OrderAvailability => Catalog::OrderAvailability,
             Self::OrderPurchaseOrders | Self::LatePurchaseOrders => Catalog::PurchaseOrders,
@@ -218,7 +206,6 @@ impl Tool {
             | Self::PartnerGet
             | Self::ImportGet => Owner::MasterData,
             Self::StockBelow
-            | Self::MaterialShortages
             | Self::ArticleStock
             | Self::PurchaseOrderReceipts
             | Self::OrderShipments
@@ -262,9 +249,6 @@ impl Tool {
             }
             Self::StockBelow => {
                 r#"stock_below {"threshold": whole number}: items in the selected warehouse with available stock strictly below the threshold in pieces."#
-            }
-            Self::MaterialShortages => {
-                r#"material_shortages {}: uncovered materials of the selected sales order line at the time its material plan was calculated. Historical evidence; not a build readiness decision."#
             }
             Self::SalesOrderByNumber => {
                 r#"sales_order_by_number {"order_number": text}: the Sales order with this number (SO-00000042, or just 42), with its status, lines and per line shipped and open quantities."#
@@ -317,7 +301,6 @@ impl Tool {
         owners.serves(self.owner())
             && match self {
                 Self::StockBelow => context.warehouse.is_some(),
-                Self::MaterialShortages => context.shortage.is_some(),
                 _ => true,
             }
     }
@@ -462,7 +445,7 @@ pub(super) fn validate(
                 .ok_or(InvalidArguments)?;
             json!({"threshold": threshold})
         }
-        Tool::MaterialShortages | Tool::LatePurchaseOrders => {
+        Tool::LatePurchaseOrders => {
             only(arguments, &[])?;
             json!({})
         }
@@ -705,13 +688,9 @@ pub(super) fn sources(invocation: &Invocation, executed: &Executed) -> Vec<Citat
         Tool::ArticleBySku | Tool::ArticleGet => article(data).into_iter().collect(),
         Tool::PartnerSearch => list(data, "matches").filter_map(partner).collect(),
         Tool::PartnerGet => partner(data).into_iter().collect(),
-        Tool::StockBelow | Tool::MaterialShortages => vec![Citation {
+        Tool::StockBelow => vec![Citation {
             service: Owner::Inventory.service(),
-            resource: if invocation.tool == Tool::StockBelow {
-                "stock_threshold"
-            } else {
-                "material_shortages"
-            },
+            resource: "stock_threshold",
             id: String::new(),
             label: None,
             api: evidence(),
@@ -1383,16 +1362,6 @@ pub(super) async fn execute(
                 outcome,
                 data,
             });
-        }
-        Tool::MaterialShortages => {
-            let selection = context.shortage.ok_or(StatusCode::BAD_REQUEST)?;
-            (
-                format!(
-                    "/v1/inventory/reservations/{}/{}/material-plan/{}/shortages",
-                    selection.order_id, selection.line_id, selection.plan_id
-                ),
-                Owner::Inventory,
-            )
         }
     };
     match owners.get(observed, &evidence, scope, bearer).await {
