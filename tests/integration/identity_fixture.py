@@ -591,6 +591,10 @@ def initialize():
                   "master-data.article.read"]),
                 ("synthetic-doc-outsider", "7a1c2b3d-4e5f-4a60-8b71-92a3b4c5d605",
                  ((TENANT, ORGANIZATION),), ["master-data.article.read"]),
+                ("synthetic-doc-clerk", "7a1c2b3d-4e5f-4a60-8b71-92a3b4c5d606",
+                 ((TENANT, ORGANIZATION),),
+                 [*DOCUMENT_WRITE_PERMISSIONS, "documents.inbox.manage", "master-data.article.read",
+                  "master-data.article.rename"]),
             )
         },
         **{subject: {"actor_id": actor, "grants": [
