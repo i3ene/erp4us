@@ -592,20 +592,7 @@ async fn serial_numbers(
         return Ok(Vec::new());
     }
     let numbers = if complete.serial_numbers.is_empty() {
-        let sequence = db
-            .collection::<Document>(SEQUENCES)
-            .find_one_and_update(
-                doc! {"_id": sequence_key(scope, &record.sku), "last": {"$gte": 0_i64}},
-                doc! {"$inc": {"last": i64::from(complete.quantity)}},
-            )
-            .return_document(ReturnDocument::After)
-            .session(&mut *session)
-            .await?
-            .ok_or_else(inconsistent)?;
-        let last = sequence.get_i64("last").map_err(|_| inconsistent())?;
-        (last - i64::from(complete.quantity) + 1..=last)
-            .map(|n| format!("{}-{n:06}", record.sku))
-            .collect()
+        next_numbers(session, db, scope, &record.sku, complete.quantity).await?
     } else if usize::try_from(complete.quantity).ok() == Some(complete.serial_numbers.len()) {
         complete.serial_numbers.clone()
     } else {
@@ -615,12 +602,9 @@ async fn serial_numbers(
     };
     let claims = db.collection::<Document>(SERIAL_NUMBERS);
     for serial in &numbers {
-        let mut key = preview::scoped(scope.tenant, scope.organization);
-        key.insert("sku", &record.sku);
-        key.insert("serialNumber", serial);
         let claimed = claims
             .insert_one(doc! {
-                "_id": key,
+                "_id": serial_key(scope, &record.sku, serial),
                 "salesOrderId": record.sales_order_id.to_string(),
                 "lineId": record.line_id.to_string(),
                 "assemblyOrderId": &record.key.assembly_order_id,
@@ -639,6 +623,60 @@ async fn serial_numbers(
         }
     }
     Ok(numbers)
+}
+
+/// The next free numbers of the article. A number somebody entered by hand is left out.
+async fn next_numbers(
+    session: &mut ClientSession,
+    db: &Database,
+    scope: Scope,
+    sku: &str,
+    quantity: i32,
+) -> Result<Vec<String>> {
+    let wanted = usize::try_from(quantity).map_err(|_| inconsistent())?;
+    let mut numbers = Vec::with_capacity(wanted);
+    while numbers.len() < wanted {
+        let missing = i64::try_from(wanted - numbers.len()).map_err(|_| inconsistent())?;
+        let sequence = db
+            .collection::<Document>(SEQUENCES)
+            .find_one_and_update(
+                doc! {"_id": sequence_key(scope, sku), "last": {"$gte": 0_i64}},
+                doc! {"$inc": {"last": missing}},
+            )
+            .return_document(ReturnDocument::After)
+            .session(&mut *session)
+            .await?
+            .ok_or_else(inconsistent)?;
+        let last = sequence.get_i64("last").map_err(|_| inconsistent())?;
+        for n in last - missing + 1..=last {
+            let number = format!("{sku}-{n:06}");
+            if !used(session, db, serial_key(scope, sku, &number)).await? {
+                numbers.push(number);
+            }
+        }
+    }
+    Ok(numbers)
+}
+
+/// Whether a unit with this serial number was assembled or shipped before.
+async fn used(session: &mut ClientSession, db: &Database, key: Document) -> Result<bool> {
+    for rows in [SERIAL_NUMBERS, shipment::SERIAL_NUMBERS] {
+        let found = db
+            .collection::<Document>(rows)
+            .find_one(doc! {"_id": &key})
+            .session(&mut *session)
+            .await?;
+        if found.is_some() {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+fn serial_key(scope: Scope, sku: &str, serial: &str) -> Document {
+    let mut key = sequence_key(scope, sku);
+    key.insert("serialNumber", serial);
+    key
 }
 
 fn sequence_key(scope: Scope, sku: &str) -> Document {
@@ -1289,6 +1327,46 @@ mod tests {
         }))
         .map_err(|error| error.to_string())?
         .validate()
+    }
+
+    #[tokio::test]
+    #[ignore = "requires a disposable MongoDB replica set"]
+    async fn mongo_automatic_serial_numbers_skip_the_ones_in_use() {
+        let client = mongodb::Client::with_uri_str(
+            std::env::var("INVENTORY_RECEIPT_TEST_MONGO_URI").unwrap(),
+        )
+        .await
+        .unwrap();
+        let db = client.default_database().unwrap();
+        let scope = Scope {
+            actor: Uuid::new_v4(),
+            tenant: Uuid::new_v4(),
+            organization: Uuid::new_v4(),
+        };
+        let row = |collection: &str, document: Document| {
+            let rows = db.collection::<Document>(collection);
+            async move { rows.insert_one(document).await.unwrap() }
+        };
+        row(
+            SEQUENCES,
+            doc! {"_id": sequence_key(scope, "MCH-1"), "last": 0_i64},
+        )
+        .await;
+        // One typed in at an earlier completion, one shipped from purchased stock.
+        for (collection, serial) in [
+            (SERIAL_NUMBERS, "MCH-1-000002"),
+            (shipment::SERIAL_NUMBERS, "MCH-1-000003"),
+        ] {
+            row(collection, doc! {"_id": serial_key(scope, "MCH-1", serial)}).await;
+        }
+        let mut session = client.start_session().await.unwrap();
+        let mut numbers = async |quantity| {
+            next_numbers(&mut session, &db, scope, "MCH-1", quantity)
+                .await
+                .unwrap()
+        };
+        assert_eq!(numbers(2).await, ["MCH-1-000001", "MCH-1-000004"]);
+        assert_eq!(numbers(1).await, ["MCH-1-000005"]);
     }
 
     #[test]
