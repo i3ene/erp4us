@@ -266,6 +266,81 @@ async fn records_found_by_words_are_tagged_only_after_confirmation() {
 }
 
 #[tokio::test]
+async fn a_new_company_address_is_saved_with_the_rest_of_the_profile() {
+    const PROFILE: &str = "/v1/company-profile";
+    let details = json!({
+        "legal_name": "Example Machines GmbH", "vat_id": "DE123456789",
+        "contact_lines": ["info@example.test"],
+    });
+    let mut stored = details.clone();
+    stored["id"] = json!(NEW_ID);
+    stored["revision"] = json!(3);
+    stored["updated_at"] = json!("2026-12-01T08:00:00Z");
+    stored["updated_by"] = json!(NEW_ID);
+    stored["address"] = json!({"street": "Beispielweg 12", "postal_code": "70173",
+                               "city": "Stuttgart", "country": "DE"});
+    stored["logo"] = json!({"document_id": DOCUMENT_ID, "version": 2, "media_type": "image/png",
+                            "width": 300, "height": 90, "sha256": "0".repeat(64)});
+    let owner = serve(
+        move |seen| match (seen.method.as_str(), seen.path.as_str()) {
+            ("GET" | "PUT", PROFILE) => Reply::json(200, &stored),
+            _ => Reply::json(404, &json!({})),
+        },
+    )
+    .await;
+    let goal = json!({"text": "Unsere Adresse ist jetzt Musterstraße 5, 01067 Dresden.",
+                      "mode": "assistant_v1", "allow_model": false});
+    let reader = Gateway::start_with_config(
+        &[
+            "master-data.article.read",
+            "master-data.company-profile.read",
+        ],
+        config(&owner),
+        None,
+    )
+    .await;
+    let (_, body) = reader.send(TENANT, &goal).await;
+    assert!(body.get("proposal").is_none(), "{body}");
+    assert_eq!(
+        body["missing_permissions"],
+        json!(["master-data.company-profile.write"])
+    );
+
+    let gateway = Gateway::start_with_config(
+        &[
+            "master-data.company-profile.read",
+            "master-data.company-profile.write",
+        ],
+        config(&owner),
+        None,
+    )
+    .await;
+    let (status, body) = gateway.send(TENANT, &goal).await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(
+        body["answer"],
+        "Firmenadresse von Beispielweg 12, 70173 Stuttgart auf Musterstraße 5, 01067 Dresden \
+         ändern. Neue Belege zeigen die neue Adresse; der Rest des Firmenprofils bleibt."
+    );
+    let proposal = &body["proposal"];
+    assert_eq!(proposal["command"], "company_profile");
+    assert_eq!(proposal["request"]["method"], "PUT");
+    let mut wanted = details;
+    wanted["expected_revision"] = json!(3);
+    wanted["address"] = json!({"street": "Musterstraße 5", "postal_code": "01067",
+                               "city": "Dresden", "country": "DE"});
+    wanted["logo"] = json!({"document_id": DOCUMENT_ID, "version": 2});
+    assert_eq!(proposal["request"]["body"], wanted);
+    assert!(owner.requests().iter().all(|seen| seen.method == "GET"));
+
+    let (status, body) = confirm(&gateway, proposal["confirm"].as_str().unwrap()).await;
+    assert_eq!(status, 200, "{body}");
+    let sent = owner.requests().pop().unwrap();
+    assert_eq!((sent.method.as_str(), sent.path.as_str()), ("PUT", PROFILE));
+    assert_eq!(serde_json::from_str::<Value>(&sent.body).unwrap(), wanted);
+}
+
+#[tokio::test]
 async fn an_inquiry_of_an_unknown_company_becomes_a_draft_without_a_customer() {
     let owner = serve(|seen| {
         let (status, answer) = match (seen.method.as_str(), seen.path.as_str()) {

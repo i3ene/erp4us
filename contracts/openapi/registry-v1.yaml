@@ -2775,6 +2775,7 @@ components:
           - article_registration
           - partner_registration
           - record_tagging
+          - company_profile
         status:
           enum:
           - pending
@@ -2802,7 +2803,8 @@ components:
             command with the person's credentials, sets commercial, adds the tags and links the document; what
             failed is named in result.incomplete. A quotation like an earlier one names that quotation as source.
             record_tagging names the tag, whether it is new to the vocabulary (new_tag), the resource (article
-            or partner) and the records found (id, code, name).
+            or partner) and the records found (id, code, name). company_profile names the new address and
+            the previous_address; the rest of the profile is sent back unchanged.
         request:
           type: object
           additionalProperties: false

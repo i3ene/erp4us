@@ -18,7 +18,7 @@ use crate::scope_header;
 use axum::{
     Json,
     extract::{Path, State},
-    http::{HeaderMap, HeaderValue, StatusCode, header},
+    http::{HeaderMap, HeaderValue, Method, StatusCode, header},
     response::{IntoResponse, Response},
 };
 use mongodb::{
@@ -599,6 +599,7 @@ async fn link_document(
             .owners
             .send(
                 Owner::Documents,
+                Method::POST,
                 &format!("{path}/links"),
                 &json!({ "expected_revision": revision, "reference": reference }),
                 scope,
@@ -619,7 +620,14 @@ async fn sent(
 ) -> bool {
     workspace
         .owners
-        .send(super::owner::Owner::MasterData, path, body, scope, bearer)
+        .send(
+            super::owner::Owner::MasterData,
+            Method::POST,
+            path,
+            body,
+            scope,
+            bearer,
+        )
         .await
         .is_ok_and(|done| done.status.is_success())
 }
@@ -708,6 +716,7 @@ pub(super) async fn confirm(
             .owners
             .send(
                 command.kind.owner(),
+                command.kind.method(),
                 &command.path,
                 &command.body,
                 scope,
@@ -724,6 +733,7 @@ pub(super) async fn confirm(
             .owners
             .send(
                 super::owner::Owner::Documents,
+                Method::POST,
                 &path,
                 &json!({ "references": [reference] }),
                 scope,
