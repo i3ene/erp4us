@@ -10,7 +10,7 @@ use crate::{
     order_purchasing::store::{PurchaseOrder, Selection as OrderSelection},
     supplier_invoices::{
         self, CheckState,
-        einvoice::{self, Invoice, MAX_PDF_BYTES},
+        einvoice::{self, DocumentKind, Invoice, MAX_PDF_BYTES},
         store::{
             Decision, Failure, File, MAX_PAGE, Payment, Received, Record, Selection, Source,
             Status, Step, Store,
@@ -192,7 +192,9 @@ impl View {
             id: record.id,
             revision: record.revision,
             status: record.status,
+            // Nobody has to pay a credit note.
             overdue: record.status == Status::Approved
+                && record.invoice.kind == DocumentKind::Invoice
                 && record
                     .invoice
                     .due_date
@@ -1029,6 +1031,33 @@ async fn pay(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_unpaid_invoice_gets_overdue_and_a_credit_note_never() {
+        let overdue = |kind: &str, today: Date| {
+            let record: Record = serde_json::from_value(serde_json::json!({
+                "_id": Uuid::from_u128(1), "tenant_id": "", "organization_id": "",
+                "schema_version": 1, "revision": 2, "status": "approved",
+                "source": {"kind": "upload"}, "duplicate_key": "",
+                "file": {"file_name": "a.xml", "media_type": "application/xml",
+                         "size_bytes": 1, "sha256": ""},
+                "invoice": {"syntax": "ubl", "kind": kind, "number": "L-1", "type_code": "380",
+                            "issue_date": "2026-11-01", "due_date": "2026-11-15", "currency": "EUR",
+                            "seller": {"name": "Synthetic Supplies"}, "lines": [], "vat": [],
+                            "totals": {"lines": "10", "net": "10", "vat": "0", "gross": "10", "due": "10"}},
+                "check": {"state": "matched", "lines": [], "deviations": []},
+                "received": {"at": mongodb::bson::DateTime::from_millis(0), "actor_id": Uuid::from_u128(2)},
+            }))
+            .unwrap();
+            View::of(&record, today).overdue
+        };
+        let (due, late) = (Date::constant(2026, 11, 15), Date::constant(2026, 11, 16));
+        assert_eq!(
+            (overdue("invoice", due), overdue("invoice", late)),
+            (false, true)
+        );
+        assert!(!overdue("credit_note", late));
+    }
 
     #[test]
     fn mail_intake_signature_binds_company_mail_and_file() {

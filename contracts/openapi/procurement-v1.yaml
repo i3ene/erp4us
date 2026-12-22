@@ -1715,7 +1715,7 @@ components:
         id: { $ref: '#/components/schemas/CanonicalId' }
         revision: { type: integer, minimum: 1 }
         status: { $ref: '#/components/schemas/SupplierInvoiceStatus' }
-        overdue: { type: boolean, description: Approved, not paid and past the due date. }
+        overdue: { type: boolean, description: "Approved, not paid and past the due date. Never for a credit note: there is nothing to pay." }
         source:
           type: object
           required: [kind]
