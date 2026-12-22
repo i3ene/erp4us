@@ -1019,10 +1019,10 @@ paths:
       description: >
         Requires inventory.reservation.read in the verified organization. Goods receipts as
         record-timeline entries (kind goods-receipt, source user, key goods-receipt.received
-        with purchase_order, lines, complete and reserved), newest first, at most 100, read from
-        the stored receipts: one receipt (goods-receipt, 404 when unknown, linked to its
-        purchase order and the Sales orders it reserved stock for), Inventory's part of a
-        purchase order (its receipts; 404 when Inventory knows neither the order nor a receipt)
+        with purchase_order, lines, complete (nothing of the purchase order was open after it)
+        and reserved), newest first, at most 100, read from the stored receipts:
+        one receipt (goods-receipt, 404 when unknown, linked to its purchase order and the Sales
+        orders it reserved stock for), Inventory's part of a purchase order (its receipts; 404 when Inventory knows neither the order nor a receipt)
         or of a Sales order's file (the receipts of its purchase orders and those that reserved
         stock for it; empty when there are none). Each entry refers to the purchase order and
         the Sales orders that got stock; links name each receipt and purchase order with the

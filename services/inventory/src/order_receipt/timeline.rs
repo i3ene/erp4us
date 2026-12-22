@@ -53,10 +53,12 @@ fn entry(receipt: &Receipt, number: Option<&str>) -> Option<Entry> {
         .map(|line| format!("{} x {}", line.quantity, line.sku))
         .collect::<Vec<_>>()
         .join(", ");
-    let complete = receipt
-        .lines
-        .iter()
-        .all(|line| line.received_total >= line.ordered);
+    let complete = receipt.completes_order.unwrap_or_else(|| {
+        receipt
+            .lines
+            .iter()
+            .all(|line| line.received_total >= line.ordered)
+    });
     let po = number.map_or_else(|| "a purchase order".to_owned(), str::to_owned);
     let text = if complete {
         format!("Goods received for {po}: {lines}")
@@ -285,6 +287,19 @@ mod tests {
             entry.id,
             "goods-receipt:00000000-0000-0000-0000-000000000003:received"
         );
+    }
+
+    #[test]
+    fn a_receipt_is_partial_while_another_line_of_the_order_is_open() {
+        let text = |receipt: &Receipt| entry(receipt, Some("PO-00000007")).unwrap().title.text;
+        let whole = "Goods received for PO-00000007: 4 x BRG-6204";
+        // Its own line came in full; what else the order has is known only from the booking.
+        let mut receipt = receipt(true);
+        assert_eq!(text(&receipt), whole);
+        receipt.completes_order = Some(true);
+        assert_eq!(text(&receipt), whole);
+        receipt.completes_order = Some(false);
+        assert_eq!(text(&receipt), format!("{whole} (partly)"));
     }
 
     #[test]

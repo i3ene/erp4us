@@ -378,6 +378,10 @@ struct Receipt {
     actor_name: Option<String>,
     request: Vec<ReceivedQuantity>,
     lines: Vec<ReceiptLine>,
+    /// Whether nothing of the purchase order was open after it. Receipts recorded before this
+    /// was kept have none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    completes_order: Option<bool>,
     allocations: Vec<Allocation>,
     #[serde(with = "uuid::serde::hyphenated")]
     message_id: Uuid,
@@ -1184,6 +1188,7 @@ async fn receive_once(
         actor_name: command.actor_name.clone(),
         request: command.lines.clone(),
         lines,
+        completes_order: Some(state == OrderState::Received),
         allocations,
         message_id: event.message_id,
         recorded_at: DateTime::now(),
@@ -1373,6 +1378,7 @@ mod tests {
                 location_id: None,
             }],
             lines: Vec::new(),
+            completes_order: None,
             allocations: Vec::new(),
             message_id: Uuid::from_u128(7),
             recorded_at: DateTime::from_millis(0),
