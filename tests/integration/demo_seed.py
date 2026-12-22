@@ -15,6 +15,7 @@ from sales_drafts import MANUFACTURING, ORIGIN as SALES
 from smoke import base as MASTER_DATA, request, wait_until_ready
 
 sys.path.insert(0, str(SEED.parent))
+from demo_history import eventually  # noqa: E402
 import seed_master_data  # noqa: E402
 
 # The German company is the installation's own; the English one is the second.
@@ -57,7 +58,10 @@ def check(profile, summary):
                        ("stock_corrections", 1), ("classes", 3), ("classified_articles", 12),
                        ("articles_by_unit", 5), ("lifecycle_changes", 2), ("bom_revisions", 23),
                        ("bom_references", 2), ("bom_imports", 1),
-                       ("versions_spare_parts_only", 1), ("quotations_to_convert", 1), ("calculations", 3), ("quotation_versions_open", 1),
+                       ("versions_spare_parts_only", 1), ("quotations_to_convert", 1), ("calculations", 8), ("quotation_versions_open", 1),
+                       ("articles_in_cartons", 1), ("flat_rate_services", 1), ("sales_texts", 2),
+                       ("quotations_with_free_lines", 2), ("orders_without_quotation", 1), ("look_alikes", 2),
+                       ("kanban_points", 4), ("machines_only_drafted", 1),
                        ("goods_receipts_partial", 2)):
         assert history.get(key, 0) >= least, (profile, key, history)
     attention = read(PROCUREMENT, "/v1/procurement/order-purchase-orders/attention-today")
@@ -79,10 +83,24 @@ def check(profile, summary):
     receivable = read(SALES, "/v1/sales/invoices/open-items")
     assert sorted(item["status"] for item in receivable["items"]) == ["open", "open", "partly_paid"], receivable
     assert len({item["due_date"] for item in receivable["items"]}) == 3, "open items due on different days"
+    # A calculation in every status, two of them without a customer yet, not all with one margin.
+    # The expired offer was valid for three seconds, which may not have passed yet.
+    every = {"in_work", "offered", "issued", "accepted", "declined", "expired"}
+
+    def in_every_status():
+        page = read(SALES, "/v1/sales/calculations")
+        return page if {item["status"] for item in page["items"]} == every else None
+    calculations = eventually(in_every_status, "a calculation in every status", 15)
+    assert calculations["total"] == 8, calculations
+    assert sum("customer" not in item for item in calculations["items"]) == 2, calculations
+    for path in ("/v1/articles:duplicates", "/v1/partners:duplicates"):
+        assert read(MASTER_DATA, path)["items"], path
+    packed = [line["packed"]["quantity"] for order in read(PROCUREMENT, "/v1/procurement/reorder-proposal")["purchase_orders"]
+              for line in order["lines"] if line.get("packed")]
+    assert {"value": "2", "unit": "CASE"} in packed, packed
+    requests = read(INVENTORY, "/v1/inventory/kanban/requests")["rows"]
+    assert sorted(row["status"] for row in requests) == ["completed", "outstanding", "outstanding"], requests
     # The order board suggests a next step of each kind the data allows without back-dating.
-    calculations = read(SALES, "/v1/sales/calculations")
-    assert calculations["total"] == 3 and len({(item["status"], "customer" in item)
-                                               for item in calculations["items"]}) == 3, calculations
     board = read(SALES, "/v1/sales/board/sales-order")
     steps = {(card.get("next_step") or {}).get("key", "").rsplit(".", 1)[-1] for card in board["items"]}
     # Orders from quotations are confirmed at once, so no card waits for confirmation.
