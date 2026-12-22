@@ -352,7 +352,19 @@ impl SavedQuotation {
                     }),
             );
         }
-        if let Some(decision) = &self.decision {
+        // A replaced version keeps what the customer said to it.
+        let decided = self
+            .history
+            .iter()
+            .map(|old| (old.version, &old.decision))
+            .chain([(self.version, &self.decision)]);
+        for (version, decision) in decided {
+            let Some(decision) = decision else { continue };
+            let step = if version == 1 {
+                "decided".to_owned()
+            } else {
+                format!("decided:{version}")
+            };
             let (key, text, severity) = match decision.outcome {
                 Decision::Accepted => (
                     "sales-quotation.accepted",
@@ -368,7 +380,7 @@ impl SavedQuotation {
             timeline.entries.push(
                 Entry::new(
                     &record,
-                    "decided",
+                    &step,
                     &decision.decided_at,
                     Source::User,
                     key,
@@ -1430,6 +1442,56 @@ mod tests {
             ..scope
         };
         assert!(!saved.decision_replay(other, 2, Decision::Accepted));
+    }
+
+    #[test]
+    fn a_refused_version_stays_in_the_timeline_after_the_next_one_is_issued() {
+        let actor = Uuid::from_u128(3);
+        let issuance = |day: &str| Issuance {
+            quotation_number: "SQ-00000001".into(),
+            issued_at: format!("{day}T09:30:00Z"),
+            issued_by: actor.to_string(),
+            issued_by_name: None,
+            valid_through: "2026-12-31".into(),
+            valid_until: "2026-12-31T23:00:00Z".into(),
+            issued_revision: 2,
+            letterhead_revision: None,
+            replaces: None,
+        };
+        let decision = |outcome, day: &str| CustomerDecision {
+            outcome,
+            decided_at: format!("{day}T09:00:00Z"),
+            recorded_by: actor.to_string(),
+            recorded_by_name: None,
+            revision: 3,
+        };
+        let mut saved = quotation(actor);
+        saved.history.push(ReplacedVersion {
+            version: 1,
+            total: *saved.offer.total_amount(),
+            issuance: issuance("2026-12-01"),
+            decision: Some(decision(Decision::Declined, "2026-12-02")),
+        });
+        saved.version = 2;
+        saved.issuance = Some(issuance("2026-12-03"));
+        saved.decision = Some(decision(Decision::Accepted, "2026-12-04"));
+        let timeline = saved.timeline();
+        let decisions: Vec<_> = timeline
+            .entries
+            .iter()
+            .filter(|entry| entry.id.contains(":decided"))
+            .map(|entry| (entry.title.key.as_str(), &entry.at[..10]))
+            .collect();
+        assert_eq!(
+            decisions,
+            [
+                ("sales-quotation.declined", "2026-12-02"),
+                ("sales-quotation.accepted", "2026-12-04"),
+            ]
+        );
+        let ids: std::collections::BTreeSet<_> =
+            timeline.entries.iter().map(|entry| &entry.id).collect();
+        assert_eq!(ids.len(), timeline.entries.len());
     }
 
     #[test]
