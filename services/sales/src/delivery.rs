@@ -3,12 +3,11 @@
 //!
 //! Orders publish `order.confirmed.v2`, `order.changed.v1` and `order.cancelled.v1`. Each
 //! carries the order revision and its complete line set, so a consumer can apply the latest
-//! revision and ignore older or repeated ones. Partial-delivery orders still publish the
-//! per-line `order.confirmed.v1`.
+//! revision and ignore older or repeated ones.
 use crate::{
-    domain::{MAX_LINES, Unit, from_v1_pieces, valid_pieces, valid_product_revision, valid_sku},
+    domain::{MAX_LINES, valid_pieces, valid_product_revision, valid_sku},
     required,
-    store::{Store, partial},
+    store::Store,
 };
 use nabs_identity::Scope as IdentityScope;
 use nabs_messaging::{
@@ -25,45 +24,6 @@ use uuid::Uuid;
 const STREAM: &str = "NABS_BUSINESS_EVENTS_V1";
 const SOURCE: &str = "nabs.sales";
 const PUBLISH_TIMEOUT: Duration = Duration::from_secs(5);
-
-#[derive(Debug, Deserialize, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub(crate) struct ConfirmedOrder {
-    pub order_id: Uuid,
-    pub revision: u32,
-    pub line_id: Uuid,
-    pub sku: String,
-    pub product_revision: String,
-    pub unit: Unit,
-    pub pieces: String,
-}
-
-impl Contract for ConfirmedOrder {
-    const ROUTE: Route<'static> = Route {
-        layer: Layer::Business,
-        domain: "sales",
-        kind: Kind::Event,
-        resource: "order",
-        action: "confirmed",
-    };
-    const SCHEMA_VERSION: &'static str = "1.0.0";
-    const PROTOCOL_SUPPORT: &'static str = "=1.0.0";
-    const SCHEMA_SUPPORT: &'static str = "=1.0.0";
-    const DELIVERY: Delivery = Delivery::JetStream(STREAM);
-
-    fn validate(&self) -> Result<(), Error> {
-        if self.order_id.is_nil()
-            || self.line_id.is_nil()
-            || self.revision != 2
-            || !valid_sku(&self.sku)
-            || !valid_product_revision(&self.product_revision)
-            || from_v1_pieces(&self.pieces).is_none()
-        {
-            return Err(Error::InvalidEnvelope("confirmed sales order"));
-        }
-        Ok(())
-    }
-}
 
 /// One goods line in an order event: what Inventory reserves. A Master Data article sold
 /// without a Manufacturing product revision has no `productRevision`. Service lines are not
@@ -299,7 +259,6 @@ impl BillingEvent {
 
 /// A stored outbox envelope, in whichever Sales order event it holds.
 pub(crate) enum Outgoing {
-    LineConfirmed(Envelope<ConfirmedOrder>),
     Confirmed(Envelope<OrderConfirmed>),
     Changed(Envelope<OrderChanged>),
     Cancelled(Envelope<OrderCancelled>),
@@ -322,7 +281,6 @@ impl Outgoing {
         let probe: MessageType = serde_json::from_str(json).map_err(Error::Deserialize)?;
         let subject: Subject = probe.message_type.parse()?;
         match (subject.action.as_str(), subject.schema_major) {
-            ("confirmed", 1) => decode(json).map(Self::LineConfirmed),
             ("confirmed", 2) => decode(json).map(Self::Confirmed),
             ("changed", 1) => decode(json).map(Self::Changed),
             ("cancelled", 1) => decode(json).map(Self::Cancelled),
@@ -341,7 +299,6 @@ impl Outgoing {
             )
         }
         match self {
-            Self::LineConfirmed(event) => of(event, event.payload.order_id),
             Self::Confirmed(event) => of(event, event.payload.0.order_id),
             Self::Changed(event) => of(event, event.payload.0.order_id),
             Self::Cancelled(event) => of(event, event.payload.order_id),
@@ -350,21 +307,11 @@ impl Outgoing {
 
     async fn publish(&self, jetstream: &JetStream) -> Result<(), Error> {
         match self {
-            Self::LineConfirmed(event) => jetstream.publish(event).await.map(drop),
             Self::Confirmed(event) => jetstream.publish(event).await.map(drop),
             Self::Changed(event) => jetstream.publish(event).await.map(drop),
             Self::Cancelled(event) => jetstream.publish(event).await.map(drop),
         }
     }
-}
-
-/// The per-line v1 confirmation of a partial-delivery order.
-pub(crate) fn event(
-    scope: IdentityScope,
-    payload: ConfirmedOrder,
-    traceparent: Option<String>,
-) -> Result<Envelope<ConfirmedOrder>, Error> {
-    envelope(scope, payload, traceparent)
 }
 
 /// A new tenant-scoped Sales event by the verified actor.
@@ -465,16 +412,6 @@ pub(crate) async fn relay(orders: Store) -> io::Result<()> {
                     .map_err(|_| Stage::Mark)?;
                 sent = true;
             }
-            if let Some(pending) = partial::pending(&orders).await.map_err(|_| Stage::Read)? {
-                timeout(PUBLISH_TIMEOUT, jetstream.publish(&pending.envelope))
-                    .await
-                    .map_err(|_| Stage::Timeout)?
-                    .map_err(|_| Stage::Publish)?;
-                partial::mark_sent(&orders, &pending)
-                    .await
-                    .map_err(|_| Stage::Mark)?;
-                sent = true;
-            }
             if let Some(pending) = orders.pending_billing().await.map_err(|_| Stage::Read)? {
                 timeout(PUBLISH_TIMEOUT, pending.event.publish(&jetstream))
                     .await
@@ -520,16 +457,5 @@ mod tests {
         assert!(matches!(read, Outgoing::Confirmed(_)));
         event["messageType"] = "sales.event.order.shipped.v1".into();
         assert!(Outgoing::decode(&event.to_string()).is_err());
-    }
-
-    #[test]
-    fn validates_the_published_order_event_fixture() {
-        let encoded =
-            include_str!("../../../contracts/examples/nats/sales-order-confirmed-v1.json");
-        let mut message: Envelope<ConfirmedOrder> = serde_json::from_str(encoded).unwrap();
-        assert!(message.validate().is_ok());
-        assert_eq!(message.payload.pieces, "10");
-        message.payload.pieces = "10.0".into();
-        assert!(message.validate().is_err());
     }
 }

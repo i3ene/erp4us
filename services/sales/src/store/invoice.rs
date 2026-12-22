@@ -258,7 +258,6 @@ impl Store {
             let position = older(
                 ("invoice.issued_at", &last.invoice.issued_at),
                 ("invoice.id", after),
-                "$lt",
             );
             query.insert("$and", vec![position]);
         }

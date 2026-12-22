@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "description": "An order was confirmed. Carries the order revision and all its lines with exact quantities. Replaces the per-line v1 event for orders; partial-delivery orders still publish v1.",
+  "description": "An order was confirmed. Carries the order revision and all its lines with exact quantities. Replaces the per-line v1 event, which Sales no longer publishes.",
   "$ref": "nats-envelope-v1.json",
   "allOf": [{ "$ref": "#/$defs/releaseSnapshot" }],
   "required": [
