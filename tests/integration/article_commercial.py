@@ -91,7 +91,7 @@ def main():
     command = {
         "expected_revision": 1, "kind": "bought_in_part",
         "sales_price": price("18.9"), "purchase_price": price("725", per="100"),
-        "preferred_supplier": {"partner_id": supplier, "lead_time_days": 14},
+        "preferred_supplier": {"partner_id": supplier, "lead_time_days": 14, "supplier_article_number": "LG-20/7"},
     }
     # Deny by default: no token, a reader, and a writer of another company cannot change it.
     assert call(path, command, bearer=None)[0] == 401
@@ -131,6 +131,14 @@ def main():
     assert changed["revision"] == 2 and commercial["updated_by"] == ACTOR
     assert {key: commercial[key] for key in ("kind", "sales_price", "purchase_price", "preferred_supplier")} \
         == {key: value for key, value in command.items() if key != "expected_revision"}
+    # The supplier's own number finds the article, exactly and only for this supplier.
+    for query, found in ((f"preferred_supplier={supplier}", [part["sku"]]),
+                         (f"preferred_supplier={supplier}&supplier_article_number=LG-20%2F7", [part["sku"]]),
+                         (f"preferred_supplier={supplier}&supplier_article_number=LG-20", []),
+                         (f"preferred_supplier={customer}&supplier_article_number=LG-20%2F7", [])):
+        status, _, listed = call(f"/v1/articles?{query}")
+        assert status == 200 and [item["sku"] for item in listed["items"]] == found, (query, listed)
+    assert call("/v1/articles?supplier_article_number=LG-20%2F7")[0] == 400
     assert call(location)[2] == changed
     assert call(f"/v1/articles:find-by-sku?sku={part['sku']}")[2] == changed
     clerk = token(subject="synthetic-article-clerk")

@@ -1,11 +1,12 @@
 use crate::article_unit_roles::RegisterUnitsBody;
 use crate::{
     article_catalog,
+    article_commercial::valid_supplier_article_number,
     article_management::{self, Lifecycle, Management},
     article_pack_rules, article_search, article_unit_roles,
     domain::{Article, RegisterArticle, RenameArticle, Scope, validate_article_name, validate_sku},
     identity_directory, partners, session,
-    store::{ArticleOrder, InsertError, Store},
+    store::{ArticleFilter, ArticleOrder, InsertError, Store},
     supplier_catalog, supplier_price_preview,
 };
 use axum::{
@@ -553,6 +554,9 @@ struct ArticleListQuery {
     limit: Option<u8>,
     /// `true`: only Articles with a minimum stock.
     minimum_stock: Option<bool>,
+    /// Only Articles with this preferred supplier, and with its own number for them.
+    preferred_supplier: Option<Uuid>,
+    supplier_article_number: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -588,6 +592,12 @@ async fn list(
     if name.is_some_and(|name| validate_article_name(name).is_err()) {
         return problem(StatusCode::BAD_REQUEST, "Invalid Article name");
     }
+    let supplier_article_number = query.supplier_article_number.as_deref();
+    if supplier_article_number.is_some_and(|number| {
+        query.preferred_supplier.is_none() || !valid_supplier_article_number(number)
+    }) {
+        return problem(StatusCode::BAD_REQUEST, "Invalid supplier article number");
+    }
     let order = match (query.sort, after, query.after_name.as_deref()) {
         (None | Some(ArticleSort::Sku), after, None) => ArticleOrder::Sku(after),
         (Some(ArticleSort::Name), None, None) => ArticleOrder::Name(None),
@@ -608,9 +618,13 @@ async fn list(
         Duration::from_secs(5),
         store.list_articles(
             scope,
-            prefix,
-            name,
-            query.minimum_stock == Some(true),
+            ArticleFilter {
+                prefix,
+                name,
+                with_minimum_stock: query.minimum_stock == Some(true),
+                preferred_supplier: query.preferred_supplier,
+                supplier_article_number,
+            },
             order,
             limit,
         ),

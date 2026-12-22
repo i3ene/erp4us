@@ -554,7 +554,15 @@ fn mail_record(command: &Prepared, created: &Value) -> Option<(Uuid, Value)> {
     Some((mail, reference))
 }
 
-/// The uploaded document a new Article, partner or quotation was made from, and the new record as a
+/// The new record's id, as its owner names it.
+fn created_id(created: &Value) -> Option<Uuid> {
+    created["id"]
+        .as_str()
+        .or_else(|| created["purchase_order_id"].as_str())
+        .and_then(|id| Uuid::try_parse(id).ok())
+}
+
+/// The uploaded document a new Article, partner, quotation or purchase order was made from, and the new record as a
 /// reference: filing a file from the inbox there.
 fn document_record(command: &Prepared, created: &Value) -> Option<(Uuid, Value)> {
     use super::assistant::Kind;
@@ -562,6 +570,7 @@ fn document_record(command: &Prepared, created: &Value) -> Option<(Uuid, Value)>
         Kind::ArticleRegistration => "article",
         Kind::PartnerRegistration => "partner",
         Kind::SalesQuotation => "sales-quotation",
+        Kind::StockPurchaseOrder => "order-purchase-order",
         _ => return None,
     };
     if command.details["source"]["kind"].as_str() != Some("document") {
@@ -570,10 +579,10 @@ fn document_record(command: &Prepared, created: &Value) -> Option<(Uuid, Value)>
     let document = command.details["source"]["id"]
         .as_str()
         .and_then(|id| Uuid::try_parse(id).ok())?;
-    let record = created["id"]
-        .as_str()
-        .and_then(|id| Uuid::try_parse(id).ok())?;
-    Some((document, json!({ "kind": kind, "id": record })))
+    Some((
+        document,
+        json!({ "kind": kind, "id": created_id(created)? }),
+    ))
 }
 
 /// Keep the datasheet at the new Article, with the person's own credentials.
@@ -645,10 +654,7 @@ async fn follow_up(
 ) -> Vec<&'static str> {
     use super::assistant::Kind;
     let mut incomplete = Vec::new();
-    let Some(id) = created["id"]
-        .as_str()
-        .and_then(|id| Uuid::try_parse(id).ok())
-    else {
+    let Some(id) = created_id(created) else {
         return incomplete;
     };
     let details = &command.details;
@@ -752,6 +758,7 @@ pub(super) async fn confirm(
             super::assistant::Kind::ArticleRegistration
                 | super::assistant::Kind::PartnerRegistration
                 | super::assistant::Kind::SalesQuotation
+                | super::assistant::Kind::StockPurchaseOrder
         )
     {
         incomplete = follow_up(&workspace, &command, &delivered.body, scope, &bearer).await;

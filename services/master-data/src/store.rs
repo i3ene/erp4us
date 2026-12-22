@@ -37,6 +37,14 @@ pub(crate) enum InsertError {
     Database(Error),
 }
 
+pub(crate) struct ArticleFilter<'a> {
+    pub(crate) prefix: Option<&'a str>,
+    pub(crate) name: Option<&'a str>,
+    pub(crate) with_minimum_stock: bool,
+    pub(crate) preferred_supplier: Option<Uuid>,
+    pub(crate) supplier_article_number: Option<&'a str>,
+}
+
 pub(crate) enum ArticleOrder<'a> {
     Sku(Option<&'a str>),
     Name(Option<(&'a str, &'a str)>),
@@ -494,18 +502,29 @@ impl Store {
     pub(crate) async fn list_articles(
         &self,
         scope: Scope,
-        prefix: Option<&str>,
-        name: Option<&str>,
-        with_minimum_stock: bool,
+        filter: ArticleFilter<'_>,
         order: ArticleOrder<'_>,
         limit: u8,
     ) -> mongodb::error::Result<ArticlePage> {
+        let ArticleFilter { prefix, name, .. } = filter;
         let mut selector = Self::scope_selector(scope);
         if let Some(name) = name {
             selector.insert("name", name);
         }
-        if with_minimum_stock {
+        if filter.with_minimum_stock {
             selector.insert("commercial.minimum_stock", doc! { "$exists": true });
+        }
+        if let Some(supplier) = filter.preferred_supplier {
+            selector.insert(
+                "commercial.preferred_supplier.partner_id",
+                supplier.to_string(),
+            );
+        }
+        if let Some(number) = filter.supplier_article_number {
+            selector.insert(
+                "commercial.preferred_supplier.supplier_article_number",
+                number,
+            );
         }
         let mut sku_range = Document::new();
         if let Some(prefix) = prefix {

@@ -21,6 +21,7 @@ mod invoices;
 mod local;
 mod lookup;
 mod mail;
+mod offer;
 mod partner;
 mod process;
 mod register;

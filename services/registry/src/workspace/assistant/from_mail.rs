@@ -24,6 +24,10 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 const MAX_LINES: usize = 50;
+/// How people write "pieces" beside a quantity.
+pub(super) const UNITS: &[&str] = &[
+    "x", "stk", "stk.", "stück", "st.", "pcs", "pcs.", "pc", "pieces", "ea", "units", "mal",
+];
 
 pub(in crate::workspace) struct FromMail {
     mail: Uuid,
@@ -60,9 +64,6 @@ pub(in crate::workspace) fn recognize(question: &str) -> Option<FromMail> {
 /// Quantities and article numbers as people write them in a mail: `5 x NM-1000`,
 /// `5 Stück NM-1000`, `20 pcs NM-1000`. Each article once, at most 50.
 pub(super) fn wanted_lines(text: &str) -> Vec<(u32, String)> {
-    const UNITS: &[&str] = &[
-        "x", "stk", "stk.", "stück", "st.", "pcs", "pcs.", "pc", "pieces", "ea", "units", "mal",
-    ];
     let mut found: Vec<(u32, String)> = Vec::new();
     for line in text.lines() {
         if line.trim_start().starts_with('>') {

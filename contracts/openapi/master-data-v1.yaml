@@ -844,6 +844,14 @@ paths:
           description: true lists only Articles with a minimum stock (for the reorder proposal).
           schema: { type: boolean }
         - in: query
+          name: preferred_supplier
+          description: Only Articles with this preferred supplier (partner ID).
+          schema: { type: string, format: uuid }
+        - in: query
+          name: supplier_article_number
+          description: Exact number the supplier uses for the Article. Requires `preferred_supplier`; suppliers may share numbers.
+          schema: { type: string, minLength: 1, maxLength: 64 }
+        - in: query
           name: after_name
           description: Name part of the exclusive position. Required alongside `after` for `sort=name`, forbidden for SKU order. Must equal the exact `name` filter if one is set.
           schema: { $ref: '../schemas/register-article-v1.json#/properties/name' }
