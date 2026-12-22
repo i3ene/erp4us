@@ -244,7 +244,9 @@ def verify_list_keys(port):
         "admin.directory-users", "admin.directory-organizations", "admin.scopes", "admin.services",
         "admin.history", "admin.runtime", "admin.logs", "admin.databases", "admin.messaging", "admin.consumers",
         "documents.files", "admin.health", "admin.log-window", "stock-threshold",
-        "supplier-prices", "sales-orders.fulfillment",
+        "supplier-prices", "sales-orders.fulfillment", "sales-calculations", "build-builds",
+        "build-parts", "build-recent", "stock-run-used", "manufacturing.assembly-orders",
+        "delivered-units", "service-cases",
     ):
         path = LAYOUT + key
         call(port, (200,), path, method="PUT", body=empty, **reader)
@@ -275,7 +277,7 @@ def verify_list_keys(port):
         ("admin.runtime", "synthetic-tenant-admin"), ("admin.scopes", "synthetic-platform"),
         ("sales-orders.lines", "synthetic-reader"), ("warehouse-stock", "synthetic-reader"),
         ("supplier-prices", "synthetic-order-buyer"), ("sales-orders.fulfillment", "synthetic-order-buyer"),
-        ("admin.log-window", "synthetic-tenant-admin"),
+        ("admin.log-window", "synthetic-tenant-admin"), ("sales-calculations", "synthetic-reader"),
     ):
         call(port, (403,), LAYOUT + key, subject=subject)
         call(port, (403,), LAYOUT + key, method="PUT", body=empty, subject=subject)
@@ -1286,7 +1288,9 @@ def workspace_policy(env):
             "inventory.warehouse-stock.directory.read", "inventory.warehouse-stock.journal.read",
             "inventory.warehouse-stock.count.read", "inventory.kanban.read", "manufacturing.plan.read",
             "inventory.stock-threshold.read", "master-data.supplier-catalog.read",
-            "procurement.supplier-quote-draft.read",
+            "procurement.supplier-quote-draft.read", "sales.calculation.read",
+            "manufacturing.assembly-order.read", "manufacturing.stock-run.read",
+            "inventory.instance.read",
         ]}],
     }
     policy_path.write_text(json.dumps(policy))
