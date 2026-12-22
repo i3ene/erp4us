@@ -2591,8 +2591,9 @@ paths:
       description: >-
         Replace the company profile at the expected revision (0 for the first one). Requires
         master-data.company-profile.write. A new logo reference is read once from Documents with
-        the caller's credentials (documents.version.read), must be a PNG or JPEG and is kept
-        normalized; the same reference keeps the stored logo.
+        the caller's credentials (documents.version.read), must be a PNG, JPEG or SVG and is
+        kept normalized; the same reference keeps the stored logo. An SVG is drawn as a PNG; one
+        with text or embedded pictures is refused with 422, so convert text to outlines first.
       requestBody:
         required: true
         content:
