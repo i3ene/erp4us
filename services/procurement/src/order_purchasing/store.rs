@@ -35,6 +35,7 @@ const COMMANDS: &str = "order_purchase_commands";
 const SCHEMA_VERSION: i32 = 1;
 pub(crate) const MAX_PAGE: usize = 50;
 
+mod price_history;
 pub(crate) mod timeline;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -859,6 +860,9 @@ impl Store {
                 index(doc! {"tenantId": 1, "organizationId": 1, "createdAt": -1, "_id": -1}),
                 index(doc! {"tenantId": 1, "organizationId": 1, "state": 1, "confirmedDate": 1}),
                 index(doc! {"tenantId": 1, "organizationId": 1, "issued.number": 1}),
+                index(doc! {
+                    "tenantId": 1, "organizationId": 1, "lines.sku": 1, "issued.issuedAt": -1, "_id": -1,
+                }),
                 IndexModel::builder()
                     .keys(doc! {"events.pending": 1, "_id": 1})
                     .options(
@@ -2317,6 +2321,26 @@ mod tests {
             change.amendments[0].quantity = Pieces(invalid);
             assert_eq!(revised_lines(&order, &change), Err(Failure::Invalid));
         }
+    }
+
+    #[test]
+    fn a_purchase_shows_the_agreed_price_per_piece_and_text_lines_are_no_article() {
+        let mut order = record(State::Issued);
+        order.lines[0].line.unit_price = serde_json::from_value(
+            json!({"amount":"690","currency":"EUR","per":{"value":"100","unit":"EA"}}),
+        )
+        .unwrap();
+        let mut text = order.lines[0].clone();
+        text.line.part = None;
+        order.lines.push(text);
+        let [purchase] = &order.purchases("MB-GUIDE").unwrap()[..] else {
+            panic!("one line buys the article");
+        };
+        assert_eq!(purchase.unit_price.amount, "6.9".parse().unwrap());
+        assert_eq!(purchase.issued_on, Date::constant(1970, 1, 1));
+        assert_eq!(purchase.purchase_order_number, "PO-00000042");
+        assert_eq!(order.purchases("MB-OTHER"), Ok(Vec::new()));
+        assert!(record(State::Draft).purchases("MB-GUIDE").is_err());
     }
 
     #[test]

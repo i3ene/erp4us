@@ -1,6 +1,7 @@
 import json
 from copy import deepcopy
 from datetime import datetime, timedelta
+from decimal import Decimal
 from pathlib import Path
 from uuid import UUID, uuid4
 from zoneinfo import ZoneInfo
@@ -930,6 +931,27 @@ def check_delivery_dates(procurement):
     assert {"get"} == set(paths["/v1/procurement/sales-orders/{order_id}/delivery-date-proposal"]) - {"parameters"}
 
 
+def check_price_history(procurement):
+    """What an article cost over time (ui#479)."""
+    path = ROOT / "openapi/procurement-v1.yaml"
+    example = load(ROOT / "examples/procurement/price-history-v1.json")
+    history = api_validator(procurement, "PurchasePriceHistory", path=path)
+    history.validate(example)
+    history.validate({**example, "current": None, "trend": None, "points": [], "suppliers": []})
+    points, trend = example["points"], example["trend"]
+    assert example["current"] == points[-1] and points == sorted(points, key=lambda point: point["issued_at"])
+    prices = sorted(Decimal(point["unit_price"]["amount"]) for point in points)
+    low, median, high = (Decimal(trend[key]["amount"]) for key in ("low", "median", "high"))
+    assert (low, median, high) == (prices[0], prices[1], prices[2])
+    current = Decimal(example["current"]["unit_price"]["amount"])
+    assert Decimal(trend["deviation_percent"]) == (current - median) / median * 100
+    per_hundred = {**trend["low"], "per": {"value": "100", "unit": "EA"}}
+    for bad in ({"period": "2y"}, {"trend": {**trend, "level": "cheap"}}, {"trend": {**trend, "low": per_hundred}},
+                {"points": [{**points[0], "unit_price": None}]}, {"tenant_id": str(uuid4())}):
+        assert not history.is_valid({**example, **bad}), bad
+    assert {"get"} == set(procurement["paths"]["/v1/procurement/price-history"]) - {"parameters"}
+
+
 def check_goods_receipt(inventory):
     """Receipts against issued purchase orders and the events between Procurement and Inventory."""
     path = ROOT / "openapi/inventory-v1.yaml"
@@ -1193,6 +1215,7 @@ sales_api = yaml.safe_load((ROOT / "openapi/sales-v1.yaml").read_text())
 check_sales_values(sales_api)
 check_order_purchasing(procurement_api, inventory_api)
 check_delivery_dates(procurement_api)
+check_price_history(procurement_api)
 check_stock_purchasing(procurement_api)
 check_goods_receipt(inventory_api)
 check_shipment(inventory_api, sales_api)

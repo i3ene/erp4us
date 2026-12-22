@@ -16,6 +16,7 @@ pub(super) mod document;
 pub(super) mod events;
 pub(super) mod needs;
 pub(super) mod owners;
+pub(super) mod price_history;
 pub(super) mod store;
 
 use crate::{partners::Supplier, wire::canonical_id};
