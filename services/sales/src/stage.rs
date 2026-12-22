@@ -40,7 +40,7 @@ use std::{collections::BTreeMap, time::Duration};
 use time::{Date, OffsetDateTime, format_description::well_known::Rfc3339};
 use uuid::Uuid;
 
-use crate::domain::{ServiceStatus, ShipmentStatus, Status, fulfillment, parse_date};
+use crate::domain::{Fulfillment, ServiceStatus, ShipmentStatus, Status, fulfillment, parse_date};
 
 const OWNER_TIMEOUT: Duration = Duration::from_secs(3);
 const MAX_RESPONSE_BYTES: usize = 256 * 1024;
@@ -168,12 +168,16 @@ pub(crate) fn derive(
     Some(card)
 }
 
+/// Whether goods of the order still have to be shipped.
+fn goods_open(state: &Fulfillment) -> bool {
+    state.lines.iter().any(|line| !line.open.value.is_zero())
+}
+
 /// Once everything else is shipped and billed, the first service still to be done.
 fn service_step(order: &SavedOrder, card: &RecordStage) -> Option<NextStep> {
     let current = order.current();
     let state = fulfillment(&current, &order.shipments, &order.services_done)?;
-    let goods_open = state.lines.iter().any(|line| !line.open.value.is_zero());
-    if card.stage != SHIPMENT || goods_open {
+    if card.stage != SHIPMENT || goods_open(&state) {
         return None;
     }
     let open = state
@@ -476,12 +480,9 @@ fn stage_of(
             card.severity_since = since(&starts, card.severity);
             return Some(card);
         }
-        ShipmentStatus::PartlyShipped => card.stage = SHIPMENT.to_owned(),
-        ShipmentStatus::NotShipped => {
-            // Services need no parts: an order of services only waits for them to be done.
-            let goods = shipped
-                .as_ref()
-                .is_some_and(|state| !state.lines.is_empty());
+        ShipmentStatus::PartlyShipped | ShipmentStatus::NotShipped => {
+            // Services need no parts: they only wait to be done.
+            let goods = shipped.as_ref().is_some_and(goods_open);
             card.stage = match supply.and_then(|supply| supply.parts) {
                 _ if !goods => SHIPMENT,
                 Some((ready, total)) if ready == total => SHIPMENT,
@@ -511,10 +512,10 @@ fn stage_of(
         ));
         starts.push((Health::AtRisk, day_after(due)));
     }
-    if status == ShipmentStatus::NotShipped
-        && let Some(supply) = supply
-    {
-        if let Some((ready, total)) = supply.parts {
+    if let Some(supply) = supply {
+        if status == ShipmentStatus::NotShipped
+            && let Some((ready, total)) = supply.parts
+        {
             card.progress = Some(Progress { done: ready, total });
         }
         if supply.missing > 0 {
@@ -1062,18 +1063,16 @@ fn owner(scope: Scope) -> OwnerScope {
     }
 }
 
-/// Whether Procurement is needed to place the order: confirmed and nothing shipped yet.
+/// Whether Procurement is needed to place the order: confirmed and goods still to be shipped.
 fn needs_supply(order: &SavedOrder) -> bool {
     let current = order.current();
-    let goods = current
-        .offer()
-        .lines()
-        .iter()
-        .any(|line| !line.is_service());
-    current.status() == Status::Confirmed && order.shipments.is_empty() && goods
+    current.status() == Status::Confirmed
+        && fulfillment(&current, &order.shipments, &order.services_done)
+            .as_ref()
+            .is_some_and(goods_open)
 }
 
-/// The cards of these orders, reading Procurement for those not shipped yet.
+/// The cards of these orders, reading Procurement for those not shipped in full yet.
 async fn cards(
     orders: &[SavedOrder],
     invoices: &[SavedInvoice],
@@ -1254,7 +1253,7 @@ async fn one(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::domain::ServiceDone;
+    use crate::domain::{ServiceDone, shipment_fixture};
     use crate::store::timeline::tests::{confirmed, order};
 
     fn today() -> Date {
@@ -1477,6 +1476,52 @@ mod tests {
         assert_eq!(next(&late).0, "sales-order.next.ship-late");
         let unknown = derive(&confirmed("2027-01-05"), &[], None, today()).unwrap();
         assert_eq!(unknown.next_step, None);
+    }
+
+    #[test]
+    fn the_open_rest_of_a_partly_shipped_order_waits_for_its_parts() {
+        let mut order = confirmed("2027-01-05");
+        let line = order.draft.offer().lines()[0].id;
+        order
+            .shipments
+            .push(shipment_fixture(9, "DN-00000004", &[(line, "1", "1")]));
+        assert!(needs_supply(&order));
+        let mut supply = Supply {
+            parts: Some((0, 1)),
+            purchases: vec![purchase("2027-01-10", false)],
+            ..Supply::default()
+        };
+        let card = derive(&order, &[], Some(&supply), today()).unwrap();
+        assert_eq!(
+            (card.stage.as_str(), card.severity),
+            (PROCUREMENT_STAGE, Health::AtRisk)
+        );
+        assert_eq!(next(&card).0, "sales-order.next.expedite-purchase-order");
+        // The progress stays the order lines shipped in full.
+        assert_eq!(card.progress, Some(Progress { done: 0, total: 1 }));
+        supply.missing = 1;
+        supply.missing_parts = vec![("NM-1000".into(), 1)];
+        let card = derive(&order, &[], Some(&supply), today()).unwrap();
+        assert_eq!(card.severity, Health::Blocked);
+
+        let ready = Supply {
+            parts: Some((1, 1)),
+            ..Supply::default()
+        };
+        let card = derive(&order, &[], Some(&ready), today()).unwrap();
+        assert_eq!((card.stage.as_str(), card.severity), (SHIPMENT, Health::Ok));
+        assert_eq!(next(&card).0, "sales-order.next.ship");
+        // Nobody claims that the parts are there when that cannot be read.
+        let unknown = derive(&order, &[], None, today()).unwrap();
+        assert_eq!(
+            (unknown.stage.as_str(), unknown.next_step),
+            (PROCUREMENT_STAGE, None)
+        );
+
+        order
+            .shipments
+            .push(shipment_fixture(10, "DN-00000005", &[(line, "1", "2")]));
+        assert!(!needs_supply(&order));
     }
 
     fn assembly(ready: &str) -> Assembly {
