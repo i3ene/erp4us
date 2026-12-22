@@ -984,8 +984,8 @@ paths:
         stale revision or an order that is not open is a conflict.
         Amending quantities or prices also requires procurement.purchase-order.issue.
         Each amendment names a dated article line once and retains currency and price basis.
-        Quantity changes after a receipt on that line conflict. A quantity change publishes
-        the revised expected lines to Inventory in the same transaction.
+        Quantity changes after a receipt on that line conflict. Each confirmation publishes
+        the expected lines and the latest confirmed date to Inventory in the same transaction.
       requestBody:
         required: true
         content:
