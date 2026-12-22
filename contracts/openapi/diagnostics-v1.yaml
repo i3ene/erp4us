@@ -63,6 +63,13 @@ paths:
                             $ref: '#/components/schemas/PipelineConsumerCounters'
                   article_relay_heartbeat:
                     $ref: '#/components/schemas/ArticleRelayHeartbeat'
+                  unjoined_articles:
+                    type: [integer, 'null']
+                    minimum: 0
+                    description: >
+                      Articles whose stock from an older release Inventory could not take over;
+                      null when Inventory does not answer. Its log names company, warehouse,
+                      article and cause; it tries again every five minutes.
         '401': { description: No verified access token }
         '403': { description: Missing platform grant }
         '503': { description: 'Reporting service unavailable or concurrent probe limit reached' }
@@ -373,7 +380,8 @@ paths:
       description: >
         operation update moves the service to the image that images.lock names;
         operation rollback moves it back to its previous image. The preview carries the
-        change (from, to). 409 no_change when there is nothing to update or roll back to.
+        change (from, to). 409 no_change when there is nothing to update or roll back to,
+        409 not_alone for a rollback of inventory: older versions cannot read its stock.
       requestBody:
         required: true
         content:
@@ -1153,7 +1161,7 @@ components:
             reason:
               enum: [invalid_request, confirmation_required, target_denied, preview_gone,
                      state_changed, host_unavailable, owner_unavailable, no_change,
-                     insufficient_space]
+                     not_alone, insufficient_space]
       properties:
         state: { type: string }
         reason: { type: string }

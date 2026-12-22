@@ -271,10 +271,13 @@ impl Pool {
         let result = db.collection::<Document>("balances").update_one(
             doc! {"_id": before.get_document("_id").map_err(Error::custom)?, "available": before.get("available")},
             doc! {"$set": set, "$unset": unset},
-        ).session(session).await?;
+        ).session(&mut *session).await?;
         if result.matched_count != 1 {
             return Err(invalid());
         }
-        Ok(())
+        let id = before.get_document("_id").map_err(Error::custom)?;
+        crate::warehouse::settle(db, session, id, physical, available).await?;
+        let gone = before.get_i32("onHand").unwrap_or_default() - physical.unwrap_or_default();
+        crate::warehouse::drawn_left(db, session, before, gone).await
     }
 }

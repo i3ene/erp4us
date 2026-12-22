@@ -47,6 +47,7 @@ struct Diagnostics {
     catalog: Option<Arc<catalog::Catalog>>,
     mongo: Option<mongo::Observer>,
     runtime: Option<Arc<runtime::Observer>>,
+    versions: Arc<versions::Targets>,
 }
 
 #[derive(Clone, Copy)]
@@ -94,9 +95,12 @@ struct Report {
     application_checks: [Observation; 3],
     jetstream: jetstream::Counters,
     article_relay_heartbeat: heartbeat::Report,
+    /// Articles whose stock from an older release Inventory could not take over; null when
+    /// Inventory does not answer.
+    unjoined_articles: Option<u32>,
 }
 
-async fn http_probe(host: &str, port: u16, path: &str) -> Option<(StatusCode, Option<String>)> {
+async fn answer(host: &str, port: u16, path: &str) -> Option<axum::http::response::Parts> {
     let stream = TcpStream::connect((host, port)).await.ok()?;
     let (mut sender, connection) = hyper::client::conn::http1::handshake(TokioIo::new(stream))
         .await
@@ -108,14 +112,30 @@ async fn http_probe(host: &str, port: u16, path: &str) -> Option<(StatusCode, Op
         .ok()?;
     let mut task = tokio::task::JoinSet::new();
     task.spawn(connection);
-    let response = sender.send_request(request).await.ok()?;
-    let advertised = response.headers().get_all("x-nabs-service-version");
+    Some(sender.send_request(request).await.ok()?.into_parts().0)
+}
+
+async fn http_probe(host: &str, port: u16, path: &str) -> Option<(StatusCode, Option<String>)> {
+    let response = answer(host, port, path).await?;
+    let advertised = response.headers.get_all("x-nabs-service-version");
     let mut values = advertised.iter();
     let version = match (values.next(), values.next()) {
         (Some(value), None) => value.to_str().ok().and_then(release_version),
         _ => None,
     };
-    Some((response.status(), version))
+    Some((response.status, version))
+}
+
+/// Inventory says when it is ready how much old stock it could not take over.
+async fn unjoined_articles(targets: &versions::Targets) -> Option<u32> {
+    let (host, port) = targets.address("inventory")?;
+    let response = timeout(PROBE_TIMEOUT, answer(host, port, "/health/ready"));
+    let response = response.await.ok()??;
+    match response.headers.get("x-nabs-unjoined-articles") {
+        _ if !response.status.is_success() => None,
+        Some(count) => count.to_str().ok()?.parse().ok(),
+        None => Some(0),
+    }
 }
 
 fn release_version(value: &str) -> Option<String> {
@@ -200,10 +220,11 @@ fn unix_ms() -> Option<u64> {
 }
 
 async fn report(state: &Diagnostics) -> Response {
-    let (master_data, manufacturing, (jetstream_health, jetstream)) = tokio::join!(
+    let (master_data, manufacturing, (jetstream_health, jetstream), unjoined_articles) = tokio::join!(
         observe(MASTER_DATA),
         observe(MANUFACTURING),
-        jetstream::observe(&state.broker)
+        jetstream::observe(&state.broker),
+        unjoined_articles(&state.versions)
     );
     match unix_ms() {
         Some(observed_at_unix_ms) => Json(Report {
@@ -211,6 +232,7 @@ async fn report(state: &Diagnostics) -> Response {
             application_checks: [master_data, manufacturing, jetstream_health],
             jetstream,
             article_relay_heartbeat: state.heartbeat.report(&state.broker),
+            unjoined_articles,
         })
         .into_response(),
         None => StatusCode::SERVICE_UNAVAILABLE.into_response(),
@@ -280,6 +302,7 @@ async fn main() -> io::Result<()> {
                 catalog,
                 mongo,
                 runtime,
+                versions: Arc::new(versions::Targets::from_env()),
             })
             .merge(restart)
             .layer(axum::middleware::map_response(
@@ -315,6 +338,7 @@ mod tests {
             ],
             jetstream: jetstream::Counters::default(),
             article_relay_heartbeat: heartbeat::Report::default(),
+            unjoined_articles: Some(2),
         };
         assert_eq!(
             serde_json::to_value(report).unwrap(),
@@ -331,9 +355,35 @@ mod tests {
                 },
                 "article_relay_heartbeat": {
                     "state": "unavailable", "interval_seconds": null, "instance_id": null, "age_seconds": null
-                }
+                },
+                "unjoined_articles": 2
             })
         );
+    }
+
+    #[tokio::test]
+    async fn reads_what_stock_inventory_could_not_take_over() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let targets = versions::Targets::parse(&format!("inventory=127.0.0.1:{port}")).unwrap();
+        let task = tokio::spawn(async move {
+            for answer in [
+                "204 No Content\r\nX-Nabs-Unjoined-Articles: 2",
+                "204 No Content",
+                "503 Service Unavailable\r\nContent-Length: 0",
+            ] {
+                let (mut socket, _) = listener.accept().await.unwrap();
+                let _ = socket.read(&mut [0; 512]).await.unwrap();
+                let answer = format!("HTTP/1.1 {answer}\r\n\r\n");
+                socket.write_all(answer.as_bytes()).await.unwrap();
+            }
+        });
+        assert_eq!(unjoined_articles(&targets).await, Some(2));
+        assert_eq!(unjoined_articles(&targets).await, Some(0));
+        assert_eq!(unjoined_articles(&targets).await, None);
+        task.await.unwrap();
+        assert_eq!(unjoined_articles(&versions::Targets::default()).await, None);
     }
 
     #[tokio::test]

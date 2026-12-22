@@ -71,6 +71,7 @@ pub(super) async fn read(db: &Database, scope: Scope, warehouse: Uuid) -> Result
     let mut totals = HashMap::<String, i64>::new();
     let mut filter = store::scoped_warehouse(&key);
     filter.insert("_id.locationId", mongodb::bson::doc! {"$exists": true});
+    filter.insert("schemaVersion", stock::LOCATED);
     let mut cursor = store::balances(db)
         .find(filter)
         .session(&mut session)
@@ -83,7 +84,7 @@ pub(super) async fn read(db: &Database, scope: Scope, warehouse: Uuid) -> Result
             .map_err(Error::custom)?;
         let total = totals.entry(id.to_owned()).or_default();
         *total = total
-            .checked_add(i64::from(stock::located_pieces(&row)?))
+            .checked_add(i64::from(stock::Spot::read(&row)?.physical))
             .ok_or_else(|| Error::custom("Bin quantity exceeds range"))?;
     }
     Ok(summarize(layout, totals))
