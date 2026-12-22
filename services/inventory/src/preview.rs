@@ -41,8 +41,8 @@ pub(super) struct Warehouse {
 
 /// The warehouse Inventory's event workers book a company's stock in: one per company. A
 /// one-company install configures it (`INVENTORY_TENANT_ID`, `INVENTORY_ORGANIZATION_ID`,
-/// `INVENTORY_WAREHOUSE_ID`); every other company uses its one active warehouse in the
-/// Inventory warehouse directory. A company without one is not served.
+/// `INVENTORY_WAREHOUSE_ID`); every other company uses its warehouse in the Inventory warehouse
+/// directory. A company has a first one without creating it (see `for_event`).
 #[derive(Clone, Copy)]
 pub(super) struct Warehouses {
     default: Option<Warehouse>,
@@ -77,13 +77,58 @@ impl Warehouses {
         {
             return Ok(Some(default));
         }
-        Ok(crate::warehouse::single_active(db, tenant, organization)
+        Ok(crate::warehouse::of_company(db, tenant, organization)
             .await?
             .map(|id| Warehouse {
                 tenant,
                 organization,
                 id,
             }))
+    }
+
+    /// The warehouse of the company an event names, if Inventory serves it.
+    ///
+    /// Only Sales and Procurement can publish the events read here (the broker's accounts see to
+    /// that), and they write each one together with an order that a person with a grant in the
+    /// company placed. The event is therefore evidence that the company exists, and its first
+    /// warehouse is created when it has none. An installation configured for one company serves
+    /// another one only once a person has created a warehouse for it.
+    pub(super) async fn for_event(
+        &self,
+        db: &Database,
+        tenant: Uuid,
+        organization: Uuid,
+    ) -> mongodb::error::Result<Option<Warehouse>> {
+        let own =
+            |default: Warehouse| (default.tenant, default.organization) == (tenant, organization);
+        if self.default.is_some_and(|default| !own(default))
+            && !crate::warehouse::kept(db, tenant, organization).await?
+        {
+            return Ok(None);
+        }
+        self.ensure(db, tenant, organization).await.map(Some)
+    }
+
+    /// The warehouse of the company a verified person books in; its first one is created when it
+    /// has none.
+    pub(super) async fn ensure(
+        &self,
+        db: &Database,
+        tenant: Uuid,
+        organization: Uuid,
+    ) -> mongodb::error::Result<Warehouse> {
+        if let Some(default) = self
+            .default
+            .filter(|default| (default.tenant, default.organization) == (tenant, organization))
+        {
+            return Ok(default);
+        }
+        let id = crate::warehouse::ensure_for_company(db, tenant, organization).await?;
+        Ok(Warehouse {
+            tenant,
+            organization,
+            id,
+        })
     }
 }
 
@@ -114,6 +159,13 @@ impl Warehouse {
 
 pub(super) fn reservations(db: &Database) -> Collection<Document> {
     db.collection("reservations")
+}
+
+#[cfg(test)]
+impl Warehouses {
+    pub(super) fn of_one_company(default: Option<Warehouse>) -> Self {
+        Self { default }
+    }
 }
 
 /// Opening stock written straight into the store, for unit tests only.
