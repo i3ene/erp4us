@@ -1431,7 +1431,7 @@ paths:
     get:
       operationId: exportArticles
       description: >-
-        The Articles of `POST /v1/articles:catalog` as a file: the same body without `limit` and `after`, or a GET with only a text as `q`. It has the columns `POST /v1/imports` reads, so the edited file can be imported again. Purchase prices need master-data.purchase-price.read; without it their columns are left out.
+        The Articles of `POST /v1/articles:catalog` as a file: the same body without `limit` and `after`, or a GET with only a text as `q`. It has the columns `POST /v1/imports` reads, so the edited file can be imported again. Where the sales prices include VAT, a column says so. Purchase prices need master-data.purchase-price.read; without it their columns are left out.
       parameters:
         - { name: q, in: query, schema: { type: string } }
       responses:
@@ -1442,7 +1442,7 @@ paths:
     post:
       operationId: exportArticlesByFilter
       description: >-
-        The Articles of `POST /v1/articles:catalog` as a file: the same body without `limit` and `after`, or a GET with only a text as `q`. It has the columns `POST /v1/imports` reads, so the edited file can be imported again. Purchase prices need master-data.purchase-price.read; without it their columns are left out.
+        The Articles of `POST /v1/articles:catalog` as a file: the same body without `limit` and `after`, or a GET with only a text as `q`. It has the columns `POST /v1/imports` reads, so the edited file can be imported again. Where the sales prices include VAT, a column says so. Purchase prices need master-data.purchase-price.read; without it their columns are left out.
       requestBody:
         content:
           application/json:
