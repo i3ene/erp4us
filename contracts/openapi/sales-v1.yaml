@@ -1397,8 +1397,9 @@ paths:
         300) in its stage of the company's order process, with columns and counts in process
         order, a severity summary and one card per order (customer, value, due date, progress,
         severity with reasons, path of the order file). Stages: received (draft), procurement
-        (confirmed, not every part reserved), shipment (ready or partly shipped), invoicing,
-        payment, done. Before anything ships, Procurement's availability and purchase orders
+        (confirmed, not every part still to be shipped is reserved), shipment (every open part is
+        reserved), invoicing, payment, done. A partly shipped order is placed by its open rest.
+        Until all goods are shipped, Procurement's availability and purchase orders
         for the order are read with the caller's token (procurement.purchase-order.read and
         inventory.reservation.read): a part neither reserved nor ordered blocks the order; a
         purchase order due after the delivery date, an overdue purchase order, a passed
