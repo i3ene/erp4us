@@ -332,7 +332,8 @@ async fn register(store: &Store, scope: Scope, wanted: Wanted) -> Result<(), Str
     }
 }
 
-/// The ids of the partners with these codes that are suppliers of the scope.
+/// The ids of the partners with these codes that are suppliers of the scope. The code of a
+/// merged duplicate stands for the partner it was merged into.
 pub(crate) async fn suppliers(
     store: &Store,
     scope: Scope,
@@ -348,7 +349,8 @@ pub(crate) async fn suppliers(
     let mut cursor = collection(store.database()).find(filter).await?;
     while cursor.advance().await? {
         let partner = cursor.deserialize_current()?;
-        found.insert(partner.details.code, partner.id);
+        let kept = partner.merged_into.and_then(|kept| kept.id.parse().ok());
+        found.insert(partner.details.code, kept.unwrap_or(partner.id));
     }
     Ok(found)
 }
