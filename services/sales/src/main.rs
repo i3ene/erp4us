@@ -392,7 +392,6 @@ async fn serve() -> io::Result<()> {
         .merge(quotation::router())
         .merge(calculation::router())
         .merge(tags::router())
-        .merge(store::partial::router())
         .layer(DefaultBodyLimit::max(4096))
         .layer(middleware::from_fn(refusal::explain))
         .layer(middleware::from_fn(

@@ -742,17 +742,12 @@ pub(super) fn sources(invocation: &Invocation, executed: &Executed) -> Vec<Citat
         Tool::SalesOrderByNumber | Tool::SalesOrderById => list(data, "items")
             .filter_map(|entry| {
                 let id = canonical(&entry["order"]["id"])?;
-                let partial = entry["kind"].as_str() == Some("partial-delivery");
                 Some(Citation {
                     service: Owner::Sales.service(),
                     resource: "sales_order",
                     id: id.to_string(),
                     label: label(&entry["order_number"]),
-                    api: if partial {
-                        format!("/v1/sales/partial-orders/{id}")
-                    } else {
-                        format!("/v1/sales/orders/{id}")
-                    },
+                    api: format!("/v1/sales/orders/{id}"),
                     ui: Some(format!("/sales/orders/{id}")),
                     version: None,
                     page: None,

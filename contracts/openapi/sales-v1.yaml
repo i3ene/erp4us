@@ -880,90 +880,6 @@ paths:
         '404': { $ref: '#/components/responses/QuotationMissing' }
         '409': { description: The quotation is still a draft }
         default: { $ref: '#/components/responses/QuotationFailure' }
-  /v1/sales/partial-orders:
-    parameters:
-      - $ref: '#/components/parameters/Tenant'
-      - $ref: '#/components/parameters/Organization'
-    post:
-      operationId: createPartialSalesOrder
-      description: Requires sales.order.draft.create plus the scoped catalog grants. Saves an unnumbered draft with explicit partial-delivery terms.
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema: { $ref: '#/components/schemas/CreatePartialOrder' }
-      responses:
-        '200': { $ref: '#/components/responses/PartialOrder' }
-        '201': { $ref: '#/components/responses/PartialOrder' }
-        '409': { description: 'Changed draft command or creator, or replay window expired.' }
-        default: { $ref: '#/components/responses/PartialOrderFailure' }
-  /v1/sales/partial-orders/{id}:
-    parameters:
-      - $ref: '#/components/parameters/Tenant'
-      - $ref: '#/components/parameters/Organization'
-      - { in: path, name: id, required: true, schema: { type: string, format: uuid } }
-    get:
-      operationId: getPartialSalesOrder
-      description: Requires sales.order.read. Returns the commercial snapshot; shipment evidence is owned by Inventory.
-      responses:
-        '200': { $ref: '#/components/responses/PartialOrder' }
-        '404': { description: No partial order in the verified scope. }
-        default: { $ref: '#/components/responses/PartialOrderFailure' }
-  /v1/sales/partial-orders/by-number/{number}:
-    parameters:
-      - $ref: '#/components/parameters/Tenant'
-      - $ref: '#/components/parameters/Organization'
-      - { in: path, name: number, required: true, schema: { $ref: '#/components/schemas/OrderNumber' } }
-    get:
-      operationId: findPartialSalesOrder
-      description: Requires sales.order.read. The confirmed partial-delivery order with this exact number within the verified organization, read like GET /v1/sales/partial-orders/{id}. A link can name the number instead of the ID.
-      responses:
-        '200': { $ref: '#/components/responses/PartialOrder' }
-        '400': { description: Invalid scope or number }
-        '404': { description: No confirmed partial-delivery order with this number in this organization. }
-        default: { $ref: '#/components/responses/PartialOrderFailure' }
-  /v1/sales/partial-orders/{id}/confirmation:
-    parameters:
-      - $ref: '#/components/parameters/Tenant'
-      - $ref: '#/components/parameters/Organization'
-      - { in: path, name: id, required: true, schema: { type: string, format: uuid } }
-    post:
-      operationId: confirmPartialSalesOrder
-      description: Requires sales.order.confirm. Atomically allocates a number from the existing scoped order series and freezes the lines and their pending Sales order-confirmed facts. An exact authorized replay within seven days returns the same snapshot and number.
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              additionalProperties: false
-              required: [command_id, expected_revision]
-              properties:
-                command_id: { type: string, format: uuid }
-                expected_revision: { type: integer, minimum: 1, maximum: 4294967295 }
-      responses:
-        '200': { $ref: '#/components/responses/PartialOrder' }
-        '404': { description: No partial order in the verified scope. }
-        '409': { description: 'Stale revision, changed confirmation command or actor, or replay window expired.' }
-        default: { $ref: '#/components/responses/PartialOrderFailure' }
-  /v1/sales/partial-orders/{id}/lines/{line_id}:
-    parameters:
-      - $ref: '#/components/parameters/Tenant'
-      - $ref: '#/components/parameters/Organization'
-      - { in: path, name: id, required: true, schema: { type: string, format: uuid } }
-      - { in: path, name: line_id, required: true, schema: { type: string, format: uuid } }
-    get:
-      operationId: getConfirmedPartialSalesLine
-      description: Requires sales.order.read. Returns the exact immutable line. No customer information, price or stock status is returned.
-      responses:
-        '200':
-          description: Frozen confirmed line.
-          content:
-            application/json:
-              schema: { $ref: '#/components/schemas/ConfirmedPartialLine' }
-        '404': { description: No matching line of this partial order in the verified scope. }
-        '409': { description: The line is still a draft. }
-        default: { $ref: '#/components/responses/PartialOrderFailure' }
   /v1/sales/orders:
     parameters:
       - $ref: '#/components/parameters/Tenant'
@@ -1501,13 +1417,12 @@ paths:
     get:
       operationId: searchCombinedSalesOrderDirectory
       description: >
-        Requires sales.order.read in the verified tenant and organization. Lists orders and
-        partial-delivery orders. With no filter, lists all visible orders including drafts. Use at
-        most one exact, case-sensitive filter; sku matches any saved line. An exact order_number
-        lookup needs no technical ID and cannot be paginated. An unknown or out-of-scope value
-        returns an empty page. Late orders come first on every list: confirmed, past their delivery
-        date (UTC) and goods still to ship, earliest delivery date first (`late: true`). Then every
-        other order, newest first by creation time and then by ID.
+        Requires sales.order.read in the verified tenant and organization. With no filter, lists all
+        visible orders including drafts. Use at most one exact, case-sensitive filter; sku matches any
+        saved line. An exact order_number lookup needs no technical ID and cannot be paginated. An
+        unknown or out-of-scope value returns an empty page. Late orders come first on every list:
+        confirmed, past their delivery date (UTC) and goods still to ship, earliest delivery date
+        first (`late: true`). Then every other order, newest first by creation time and then by ID.
         Continue with the exclusive next_after cursor, the same scope and the same filter. Pages are
         not a frozen snapshot: an order that becomes late or ships meanwhile can move.
       externalDocs:
@@ -1565,16 +1480,6 @@ paths:
         '400': { description: 'Invalid scope, filter, cursor or limit' }
         '401': { description: Missing or invalid bearer token }
         '403': { description: Missing exact permission in this scope }
-        '409':
-          description: More than one visible order has the exact business number. No order is selected.
-          content:
-            application/json:
-              schema:
-                type: object
-                additionalProperties: false
-                required: [code]
-                properties:
-                  code: { const: ambiguous_order_number }
         '503': { description: Storage unavailable }
   /v1/sales/quotations:tag:
     parameters:
@@ -1606,7 +1511,7 @@ paths:
       - $ref: '#/components/parameters/Organization'
     post:
       operationId: tagSalesOrders
-      description: Requires sales.tag.assign. Adds and removes tags on orders, with or without partial delivery by ID; all or none.
+      description: Requires sales.tag.assign. Adds and removes tags on orders by ID; all or none.
       requestBody:
         required: true
         content:
@@ -1701,13 +1606,6 @@ components:
       description: This saved record may be linked by the caller. The decision applies only to this request.
       headers:
         Cache-Control: { required: true, schema: { type: string, const: no-store } }
-    PartialOrder:
-      description: Scoped multi-line Sales snapshot. A create replay returns the original draft with its original line IDs.
-      content:
-        application/json:
-          schema: { $ref: '#/components/schemas/PartialOrder' }
-    PartialOrderFailure:
-      description: Invalid request (400), identity or permission denied (401 or 403), operation disabled (404), body too large (413), wrong media type (415), ineligible line or catalog reference (422), or storage or owner unavailable (503).
     Quotation:
       description: Saved offer snapshot and lifecycle evidence
       content:
@@ -1969,79 +1867,6 @@ components:
         net: { $ref: '#/components/schemas/Money' }
         vat: { $ref: '#/components/schemas/Money' }
         total: { $ref: '#/components/schemas/Money' }
-    PartialLineInput:
-      type: object
-      additionalProperties: false
-      required: [sku, product_revision, quantity]
-      properties:
-        sku: { type: string, pattern: '^[A-Z0-9-]{1,32}(?![\s\S])' }
-        product_revision: { type: string, pattern: '^[A-Za-z0-9._-]{1,32}(?![\s\S])' }
-        quantity: { $ref: '#/components/schemas/LineQuantity' }
-    CreatePartialOrder:
-      type: object
-      additionalProperties: false
-      required: [id, customer_id, shipment_terms, lines]
-      properties:
-        id: { type: string, format: uuid }
-        customer_id: { type: string, format: uuid }
-        shipment_terms: { const: partial-delivery }
-        lines:
-          type: array
-          minItems: 2
-          maxItems: 8
-          items: { $ref: '#/components/schemas/PartialLineInput' }
-    PartialOrder:
-      type: object
-      required: [id, status, revision, created_at, customer, shipment_terms, lines, currency, total]
-      properties:
-        id: { type: string, format: uuid }
-        status: { enum: [draft, confirmed] }
-        revision: { enum: [1, 2] }
-        created_at: { type: string, format: date-time }
-        customer: { $ref: '#/components/schemas/CommercialSnapshot/properties/customer' }
-        shipment_terms: { const: partial-delivery }
-        lines:
-          type: array
-          minItems: 2
-          maxItems: 8
-          items:
-            allOf:
-              - $ref: '#/components/schemas/CommercialSnapshot/properties/line'
-              - not: { required: [shipment_terms] }
-        currency: { const: EUR }
-        total:
-          description: Exact sum of the line nets in the document currency.
-          $ref: '#/components/schemas/Money'
-        order_number: { $ref: '#/components/schemas/OrderNumber' }
-        confirmed_at: { type: string, format: date-time }
-        tags: { $ref: '../schemas/record-tags-v1.json#/$defs/Tags', description: On the order read and the combined directory. }
-      if:
-        properties:
-          status: { const: confirmed }
-      then:
-        required: [order_number, confirmed_at]
-        properties:
-          revision: { const: 2 }
-      else:
-        properties:
-          revision: { const: 1 }
-        not:
-          anyOf:
-            - required: [order_number]
-            - required: [confirmed_at]
-    ConfirmedPartialLine:
-      type: object
-      required: [order_id, line_id, order_revision, confirmation_event_id, sku, product_revision, unit, pieces, shipment_terms]
-      properties:
-        order_id: { type: string, format: uuid }
-        line_id: { type: string, format: uuid }
-        order_revision: { const: 2 }
-        confirmation_event_id: { type: string, format: uuid }
-        sku: { $ref: '#/components/schemas/PartialLineInput/properties/sku' }
-        product_revision: { $ref: '#/components/schemas/PartialLineInput/properties/product_revision' }
-        unit: { const: EA }
-        pieces: { $ref: '#/components/schemas/WholePieces' }
-        shipment_terms: { const: partial-delivery }
     QuotationNumber:
       type: string
       pattern: '^SQ-(?!00000000(?![\s\S]))(?:[0-9]{8}|[1-9][0-9]{8,18})(?![\s\S])'
@@ -2655,30 +2480,17 @@ components:
         order: { $ref: '#/components/schemas/Order' }
     CombinedDirectoryCursor:
       type: string
-      description: Opaque; `late:<delivery date>:<order ID>` while late orders are listed, else `<order ID>:<kind>`.
-      pattern: '^((?!00000000-0000-0000-0000-000000000000:)[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}:(legacy|partial-delivery)|late:[0-9]{4}-[0-9]{2}-[0-9]{2}:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?![\s\S])'
+      description: Opaque; `late:<delivery date>:<order ID>` while late orders are listed, else `<order ID>:legacy`.
+      pattern: '^((?!00000000-0000-0000-0000-000000000000:)[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}:legacy|late:[0-9]{4}-[0-9]{2}-[0-9]{2}:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?![\s\S])'
     CombinedDirectoryEntry:
-      oneOf:
-        - type: object
-          additionalProperties: false
-          required: [kind, order_number, order, late]
-          properties:
-            kind: { const: legacy }
-            order_number: { $ref: '#/components/schemas/DirectoryEntry/properties/order_number' }
-            order: { $ref: '#/components/schemas/Order' }
-            late: { type: boolean, description: 'Confirmed, past its delivery date (UTC) and goods still to ship.' }
-        - type: object
-          additionalProperties: false
-          required: [kind, order_number, order, late]
-          properties:
-            kind: { const: partial-delivery }
-            late: { const: false, description: Partial-delivery orders have no delivery date. }
-            order_number:
-              description: The saved order number, or null for a draft.
-              oneOf:
-                - $ref: '#/components/schemas/OrderNumber'
-                - type: 'null'
-            order: { $ref: '#/components/schemas/PartialOrder' }
+      type: object
+      additionalProperties: false
+      required: [kind, order_number, order, late]
+      properties:
+        kind: { const: legacy }
+        order_number: { $ref: '#/components/schemas/DirectoryEntry/properties/order_number' }
+        order: { $ref: '#/components/schemas/Order' }
+        late: { type: boolean, description: 'Confirmed, past its delivery date (UTC) and goods still to ship.' }
     CreateOrder:
       type: object
       additionalProperties: false
@@ -2731,10 +2543,6 @@ components:
       properties:
         amount: { pattern: '^(?:0|[1-9][0-9]{0,17})\.[0-9]{2}(?![\s\S])' }
         currency: { const: EUR }
-    WholePieces:
-      description: Exact whole EA in canonical decimal notation, from 1 through 1000.
-      type: string
-      pattern: '^(?:[1-9][0-9]{0,2}|1000)(?![\s\S])'
     Draft:
       allOf:
         - $ref: '#/components/schemas/Snapshot'

@@ -79,17 +79,6 @@ fn each(value: &str) -> Result<Quantity, ValueError> {
     Quantity::parse(value, EACH)
 }
 
-/// The v1 per-line order event (partial-delivery orders) carries whole EA
-/// as `unit` plus `pieces` text. These two functions are the only conversions between that
-/// shape and [`Quantity`].
-pub(crate) fn v1_pieces(quantity: &Quantity) -> Option<String> {
-    valid_pieces(quantity).then(|| quantity.value.to_string())
-}
-
-pub(crate) fn from_v1_pieces(pieces: &str) -> Option<Quantity> {
-    each(pieces).ok().filter(valid_pieces)
-}
-
 /// The product owner publishes `price_eur` as EUR text per one EA. This is the only place
 /// Sales turns it into a [`UnitPrice`].
 fn price_per_each(price_eur: &str) -> Option<UnitPrice> {
@@ -496,13 +485,6 @@ pub(crate) struct Line {
     own_title: bool,
 }
 
-/// The v1 wire unit. Lines carry a [`Quantity`] instead.
-#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize)]
-pub(crate) enum Unit {
-    #[serde(rename = "EA")]
-    Each,
-}
-
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum Status {
@@ -585,10 +567,6 @@ pub(crate) struct OrderView {
 impl OrderView {
     pub(crate) fn id(&self) -> Uuid {
         self.order.id
-    }
-
-    pub(crate) fn created_at(&self) -> &str {
-        &self.order.created_at
     }
 
     pub(crate) fn with_tags(mut self, tags: Vec<String>) -> Self {
@@ -705,6 +683,7 @@ impl Line {
         })
     }
 
+    #[cfg(test)]
     pub(crate) fn priced(product: Product, quantity: Quantity) -> Option<Self> {
         let (price, from) = product.price_for(&quantity)?;
         let mut line = Self::new(
@@ -811,22 +790,6 @@ impl Line {
 
     pub(crate) fn net(&self) -> &Money {
         &self.net
-    }
-
-    /// The v1 per-line confirmation fact, still used by partial-delivery orders.
-    pub(crate) fn confirmation_payload(
-        &self,
-        order_id: Uuid,
-    ) -> Option<crate::delivery::ConfirmedOrder> {
-        Some(crate::delivery::ConfirmedOrder {
-            order_id,
-            revision: 2,
-            line_id: self.id,
-            sku: self.sku.clone(),
-            product_revision: self.product_revision.clone()?,
-            unit: Unit::Each,
-            pieces: v1_pieces(&self.quantity)?,
-        })
     }
 
     fn fact(&self) -> crate::delivery::OrderLine {
@@ -1015,12 +978,6 @@ mod tests {
             assert!(!valid_line_quantity(&quantity), "{value} {unit}");
         }
         assert!(!valid_line_quantity(&Quantity::parse("10", "KG").unwrap()));
-        assert_eq!(from_v1_pieces("10"), Some(each("10").unwrap()));
-        for invalid in ["0", "010", "1001", "+10", "10.0", "1e1", " 10"] {
-            assert_eq!(from_v1_pieces(invalid), None, "{invalid}");
-        }
-        assert_eq!(v1_pieces(&each("10").unwrap()).as_deref(), Some("10"));
-        assert_eq!(v1_pieces(&Quantity::parse("10", "KG").unwrap()), None);
     }
 
     #[test]
@@ -1029,7 +986,6 @@ mod tests {
             let hours = Quantity::parse(valid, "H").unwrap();
             assert!(valid_line_quantity(&hours), "{valid}");
             assert!(!valid_pieces(&hours), "{valid}");
-            assert_eq!(v1_pieces(&hours), None);
         }
         for invalid in ["0", "0.125", "1000.01", "-1"] {
             let hours = Quantity::parse(invalid, "H").unwrap();
@@ -1132,10 +1088,6 @@ mod tests {
         let view = serde_json::to_value(&line).unwrap();
         assert_eq!(view["quantity"], json!({"value": "3", "unit": "EA"}));
         assert_eq!(view["net"], json!({"amount": "0.21", "currency": "EUR"}));
-        assert_eq!(
-            line.confirmation_payload(Uuid::new_v4()).unwrap().pieces,
-            "3"
-        );
     }
 
     #[test]

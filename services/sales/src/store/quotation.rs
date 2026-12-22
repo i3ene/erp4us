@@ -689,7 +689,7 @@ impl Store {
             let Some(last) = self.get_quotation(scope, after).await? else {
                 return Ok((Vec::new(), None));
             };
-            let position = older(("created_at", &last.created_at), ("id", after), "$lt");
+            let position = older(("created_at", &last.created_at), ("id", after));
             filter.insert("$and", vec![position]);
         }
         let mut cursor = self

@@ -14,6 +14,7 @@ use mongodb::{
 };
 use nabs_identity::Scope;
 use serde::{Deserialize, Serialize};
+use std::time::Duration;
 use time::OffsetDateTime;
 use uuid::Uuid;
 
@@ -23,7 +24,6 @@ pub(crate) mod invoice;
 pub(crate) mod invoice_export;
 pub(crate) mod issued;
 mod letterhead;
-pub(crate) mod partial;
 mod quotation;
 pub(crate) use quotation::{NumberFilter, Pending, SavedQuotation, Validity};
 pub(crate) mod timeline;
@@ -712,10 +712,10 @@ fn scoped_ids(tenant: &str, organization: &str) -> Option<Scope> {
 
 /// The records after this one in a list sorted newest first, each part as (field, value). For
 /// records created at the same moment `same` (`$lt` or `$lte`) compares the ID.
-fn older((created_at, moment): (&str, &str), (id_field, id): (&str, Uuid), same: &str) -> Document {
+fn older((created_at, moment): (&str, &str), (id_field, id): (&str, Uuid)) -> Document {
     doc! { "$or": [
         { created_at: { "$lt": moment } },
-        { created_at: moment, id_field: { same: id.to_string() } },
+        { created_at: moment, id_field: { "$lt": id.to_string() } },
     ] }
 }
 
@@ -770,7 +770,6 @@ impl Store {
         directory::create_indexes(&orders).await?;
         invoice::indexes(&db).await?;
         invoice_export::indexes(&db).await?;
-        partial::index(&db).await?;
         let sequences = db.collection_with_options(
             "order_sequences",
             CollectionOptions::builder()
@@ -797,7 +796,6 @@ impl Store {
         Ok(store)
     }
 
-    /// Tags of orders, with and without partial delivery.
     pub(crate) fn order_tags(&self) -> &nabs_record_tags::RecordTags {
         &self.order_tags
     }
@@ -806,7 +804,7 @@ impl Store {
         &self.quotation_tags
     }
 
-    /// The ids among `ids` of orders in the scope, with or without partial delivery.
+    /// The ids among `ids` of orders in the scope.
     pub(crate) async fn existing_orders(
         &self,
         scope: Scope,
@@ -826,24 +824,6 @@ impl Store {
                 .deserialize_current()?
                 .get_document("draft")
                 .and_then(|draft| draft.get_str("id"))
-            {
-                found.push(id.to_owned());
-            }
-        }
-        let mut cursor = partial::collection(&self.db)
-            .clone_with_type::<Document>()
-            .find(doc! {
-                "_id.tenant_id": scope.tenant.to_string(),
-                "_id.organization_id": scope.organization.to_string(),
-                "_id.id": { "$in": &ids },
-            })
-            .projection(doc! { "_id.id": 1 })
-            .await?;
-        while cursor.advance().await? {
-            if let Ok(id) = cursor
-                .deserialize_current()?
-                .get_document("_id")
-                .and_then(|key| key.get_str("id"))
             {
                 found.push(id.to_owned());
             }
@@ -928,7 +908,7 @@ impl Store {
             .find(filter)
             .sort(doc! {"draft.created_at": -1, "draft.id": 1})
             .limit(cap as i64 + 1)
-            .max_time(std::time::Duration::from_secs(4))
+            .max_time(Duration::from_secs(4))
             .await?;
         let mut orders = Vec::new();
         while cursor.advance().await? {
@@ -960,7 +940,7 @@ impl Store {
             .find(filter)
             .sort(doc! {"draft.id": 1})
             .limit(cap)
-            .max_time(std::time::Duration::from_secs(4))
+            .max_time(Duration::from_secs(4))
             .await?;
         let mut orders = Vec::new();
         while cursor.advance().await? {
@@ -985,7 +965,7 @@ impl Store {
             .find(filter)
             .sort(doc! {"draft.delivery_date": 1, "draft.id": 1})
             .limit(5000)
-            .max_time(std::time::Duration::from_secs(4))
+            .max_time(Duration::from_secs(4))
             .await?;
         let (mut items, mut total) = (Vec::new(), 0);
         while cursor.advance().await? {
@@ -1018,7 +998,6 @@ impl Store {
                 vec![older(
                     ("draft.created_at", last.draft.created_at()),
                     ("draft.id", after),
-                    "$lt",
                 )],
             );
         }
@@ -1028,6 +1007,7 @@ impl Store {
             .find(filter)
             .sort(doc! {"draft.created_at": -1, "draft.id": -1})
             .limit(limit as i64 + 1)
+            .max_time(Duration::from_secs(2))
             .await?;
         while cursor.advance().await? {
             if items.len() == limit {

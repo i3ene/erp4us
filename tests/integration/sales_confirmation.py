@@ -17,8 +17,6 @@ COMPOSE = ["docker", "compose", "-f", "compose.yaml", "-f", "compose.delivery.ya
            "-f", "compose.manufacturing.yaml", "-f", "compose.sales.yaml",
            "-f", "compose.sales-events.yaml"]
 SUBJECT = f"v1.business.{TENANT}.sales.event.order.confirmed.v2"
-# Partial-delivery orders still confirm each line with v1.
-LINE_SUBJECT = f"v1.business.{TENANT}.sales.event.order.confirmed.v1"
 STREAM = "NABS_BUSINESS_EVENTS_V1"
 
 

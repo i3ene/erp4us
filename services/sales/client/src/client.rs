@@ -37,10 +37,6 @@ pub enum Error<E> {
     Forbidden,
     NotFound,
     Conflict,
-    /// More than one visible Sales order has the exact business number.
-    AmbiguousOrderNumber,
-    /// Sales may already have saved the partial-order command.
-    PartialOrderOutcomeUnknown(Box<Error<E>>),
     PayloadTooLarge,
     UnsupportedMediaType,
     Ineligible,
@@ -81,10 +77,6 @@ impl<E> fmt::Display for Error<E> {
             Self::Forbidden => "Sales denied the operation",
             Self::NotFound => "Sales resource not found in the selected scope",
             Self::Conflict => "Sales command conflicts with saved state",
-            Self::AmbiguousOrderNumber => "multiple Sales orders have this business number",
-            Self::PartialOrderOutcomeUnknown(error) => {
-                return write!(f, "Sales partial-order outcome uncertain: {error}");
-            }
             Self::PayloadTooLarge => "Sales command payload is too large",
             Self::UnsupportedMediaType => "Sales command media type is unsupported",
             Self::Ineligible => "Sales rejected the command input",
