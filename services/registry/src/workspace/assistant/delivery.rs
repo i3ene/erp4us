@@ -173,6 +173,15 @@ fn source(row: &Value, names: &Names) -> Option<(String, String)> {
         ),
         "purchase_order" => {
             let number = text(&row["purchase_order_number"]).unwrap_or("an issued purchase order");
+            if let Some(due) = text(&row["was_due"]) {
+                return Some((
+                    format!("{amount} on {number} (was due on {due}, not here yet)"),
+                    format!(
+                        "{amount} aus {number} (war am {} fällig, noch nicht da)",
+                        de_date(due)
+                    ),
+                ));
+            }
             let (english, german) = if row["date_basis"] == "confirmed" {
                 ("confirmed", "bestätigt")
             } else {
@@ -191,6 +200,13 @@ fn source(row: &Value, names: &Names) -> Option<(String, String)> {
             let latest = &row["latest_part"];
             let sku = text(&latest["sku"]).unwrap_or("?");
             let (english, german) = match text(&latest["purchase_order_number"]) {
+                Some(number) if let Some(due) = text(&latest["was_due"]) => (
+                    format!("on {number}, was due on {due}, not here yet"),
+                    format!(
+                        "auf {number}, war am {} fällig, noch nicht da",
+                        de_date(due)
+                    ),
+                ),
                 Some(number) if latest["date_basis"] == "confirmed" => (
                     format!("confirmed on {number} for {parts}"),
                     format!("auf {number} bestätigt für {parts_de}"),
@@ -275,6 +291,20 @@ fn unordered(proposal: &Value) -> bool {
         })
 }
 
+/// Whether the date counts on a purchase order that should have arrived already.
+fn overdue(proposal: &Value) -> bool {
+    proposal["lines"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .flat_map(|line| line["sources"].as_array().into_iter().flatten())
+        .any(|source| {
+            [&source["was_due"], &source["latest_part"]["was_due"]]
+                .into_iter()
+                .any(Value::is_string)
+        })
+}
+
 /// The date and its sources, line by line.
 fn say_lines(run: &mut Run<'_>, proposal: &Value, names: &Names) {
     let mut english = Vec::new();
@@ -318,6 +348,14 @@ fn say_lines(run: &mut Run<'_>, proposal: &Value, names: &Names) {
         run.say(
             format!("{}.", english.join("; ")),
             format!("{}.", german.join("; ")),
+        );
+    }
+    if overdue(proposal) {
+        run.say(
+            "Overdue goods are counted as if they came today; ask the supplier for a new date."
+                .to_owned(),
+            "Überfällige Ware ist so gerechnet, als käme sie heute; frage beim Lieferanten nach einem neuen Termin."
+                .to_owned(),
         );
     }
 }
@@ -749,6 +787,10 @@ pub(super) async fn order_on_day(
         Some(date) if date <= asked.to_string().as_str() && unordered(&proposal) => run.say(
             format!("Only if we order today: order {number} can then be delivered on {en_day}, everything is expected by {date}."),
             format!("Nur wenn wir heute bestellen: Dann kann Auftrag {number} am {de_day} geliefert werden, alles ist rechnerisch bis {} da.", de_date(date)),
+        ),
+        Some(date) if date <= asked.to_string().as_str() && overdue(&proposal) => run.say(
+            format!("Only if the overdue goods come today: order {number} can then be delivered on {en_day}, everything is expected by {date}."),
+            format!("Nur wenn die überfällige Ware heute kommt: Dann kann Auftrag {number} am {de_day} geliefert werden, alles ist rechnerisch bis {} da.", de_date(date)),
         ),
         Some(date) if date <= asked.to_string().as_str() => run.say(
             format!("Yes. Order {number} can be delivered on {en_day}: everything is there by {date}."),

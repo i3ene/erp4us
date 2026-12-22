@@ -65,6 +65,10 @@ pub(crate) enum Source {
         date_basis: DateBasis,
         purchase_order_id: Uuid,
         purchase_order_number: Option<String>,
+        /// The confirmed or expected day once it has passed: the goods are late, and `date` is
+        /// today only because they cannot come earlier.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        was_due: Option<String>,
     },
     /// A purchase not placed yet, if it were sent today.
     NewPurchase {
@@ -105,6 +109,9 @@ pub(crate) struct LatestPart {
     pub purchase_order_id: Option<Uuid>,
     pub purchase_order_number: Option<String>,
     pub date_basis: Option<DateBasis>,
+    /// As for the purchase order source.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub was_due: Option<String>,
 }
 
 /// Why a line has no date.
@@ -174,6 +181,7 @@ fn used(today: Date, supply: &Supply, quantity: i64) -> Source {
             },
             purchase_order_id: *purchase_order_id,
             purchase_order_number: purchase_order_number.clone(),
+            was_due: (supply.date < today).then(|| supply.date.to_string()),
         },
     }
 }
@@ -298,8 +306,15 @@ pub(crate) fn assembly(
                         date_basis,
                         purchase_order_id,
                         purchase_order_number,
+                        was_due,
                         ..
-                    } => Some((date, *date_basis, *purchase_order_id, purchase_order_number)),
+                    } => Some((
+                        date,
+                        *date_basis,
+                        *purchase_order_id,
+                        purchase_order_number,
+                        was_due,
+                    )),
                     _ => None,
                 })
                 .max_by(|a, b| a.0.cmp(b.0));
@@ -309,6 +324,7 @@ pub(crate) fn assembly(
                 purchase_order_id: late.map(|late| late.2),
                 purchase_order_number: late.and_then(|late| late.3.clone()),
                 date_basis: late.map(|late| late.1),
+                was_due: late.and_then(|late| late.4.clone()),
             }
         }
         None => LatestPart {
@@ -317,6 +333,7 @@ pub(crate) fn assembly(
             purchase_order_id: None,
             purchase_order_number: None,
             date_basis: None,
+            was_due: None,
         },
     };
     Ok(Source::Assembly {
@@ -469,6 +486,18 @@ mod tests {
         let late = [order(7, Date::constant(2026, 12, 1), 2, false)];
         let first = date(2, 0, &late, Ok((&supplier, 30)));
         assert_eq!(first.date, Some(TODAY));
+        // It says since when it is late instead of passing today off as the supplier's date.
+        assert!(matches!(
+            &first.sources[..],
+            [Source::PurchaseOrder { date, was_due: Some(due), .. }]
+                if date == "2026-12-15" && due == "2026-12-01"
+        ));
+        let built = assembly(TODAY, 1, Uuid::nil(), 2, &[("SPR-MOTOR", None, &first)]);
+        assert!(matches!(
+            built,
+            Ok(Source::Assembly { latest_part: LatestPart { was_due: Some(due), .. }, .. })
+                if due == "2026-12-01"
+        ));
         let reserved = line_date(
             TODAY,
             Demand {
@@ -560,6 +589,7 @@ mod tests {
                     purchase_order_id: Some(Uuid::from_u128(7)),
                     purchase_order_number: Some("PO-00000007".into()),
                     date_basis: Some(DateBasis::Confirmed),
+                    was_due: None,
                 },
             }
         );
