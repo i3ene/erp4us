@@ -2695,6 +2695,7 @@ paths:
         `contact`, `street`, `postal_code`, `city`, `country` (DE), `payment_days`, `currency`
         (EUR), `language` (de). A new partner gets the address as billing and delivery address.
         Roles are only added, never removed. For a partner that exists, an empty cell keeps the stored value.
+        The row of a partner that was merged into another one is an error row that names the partner kept.
 
 
         Articles: `sku`, `name` and the commercial facts: `kind` (goods, machine, spare_part,

@@ -1,6 +1,7 @@
 //! Partner rows of a spreadsheet import, matched by partner code. A row changes a partner
 //! through the same commands as the API: roles are only added, the billing address and the
-//! name, contact and payment terms are replaced. Columns left empty change nothing.
+//! name, contact and payment terms are replaced. Columns left empty change nothing. A partner
+//! merged into another one is not changed: nobody would see it.
 use super::{
     Address, Addresses, Change, Partner, Profile, ProfileDetails, RegisterPartner, Role,
     UpdateDetails, change_partner, collection, text, valid_code, valid_profile_details,
@@ -374,6 +375,11 @@ pub(crate) async fn run(
     for (row, (number, code)) in rows.iter().zip(keys) {
         if let Some(repeat) = repeats.get(&number) {
             reports.push(Report::error(number, &code, vec![repeat.clone()]));
+            continue;
+        }
+        if let Some(kept) = existing.get(&code).and_then(|p| p.merged_into.as_ref()) {
+            let error = format!("Merged into {}; change that partner", kept.code);
+            reports.push(Report::error(number, &code, vec![error]));
             continue;
         }
         let wanted = match wanted(row, existing.get(&code)) {

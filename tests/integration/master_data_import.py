@@ -196,7 +196,23 @@ def main():
     assert commercial["kind"] == "bought_in_part" and commercial["sales_price"]["amount"] == "18.9", commercial
     assert commercial.get("purchase_price") is None and commercial.get("preferred_supplier") is None, commercial
     round_trip(run, customer, supplier, part)
+    merged_partner(run)
     print("Master Data import checks passed")
+
+
+def merged_partner(run):
+    """A row with the code of a merged duplicate names the partner kept and changes nothing."""
+    kept, duplicate = f"KEPT-{run}", f"DUPL-{run}"
+    rows = f"code;name;roles\n{kept};Synthetic Kept;customer\n{duplicate};Synthetic Kept GmbH;customer\n"
+    assert apply(upload(rows.encode(), CSV)[1]["id"])[0] == 200
+    pair = {"duplicate_id": partner(duplicate)[0]["id"], "kept_id": partner(kept)[0]["id"]}
+    assert request("/v1/partners:merge", json.dumps(pair).encode())[0] == 200
+    status, check = upload(rows.replace("Synthetic Kept", "Synthetic Renamed").encode(), CSV)
+    _, _, applied = apply(check["id"])
+    result = applied["result"]
+    assert statuses(result) == {2: "updated", 3: "error"}, applied
+    assert result["rows"][1]["errors"] == [f"Merged into {kept}; change that partner"], applied
+    assert request(f"/v1/partners/{pair['duplicate_id']}")[2]["name"] == "Synthetic Kept GmbH"
 
 
 def export(path, body=None, **options):
