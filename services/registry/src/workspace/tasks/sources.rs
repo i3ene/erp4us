@@ -551,7 +551,8 @@ pub(super) fn follow_ups(items: &[Value], now: &Now) -> Vec<Open> {
         .collect()
 }
 
-/// Quotation drafts to issue (`issue`) or accepted quotations to convert (`convert`).
+/// Quotations to issue, as a first draft or as the next version, or accepted ones to convert
+/// (`convert`).
 pub(super) fn quotations(items: &[Value], convert: bool, now: &Now) -> Vec<Open> {
     items
         .iter()
@@ -579,7 +580,9 @@ pub(super) fn quotations(items: &[Value], convert: bool, now: &Now) -> Vec<Open>
                     since: text(quotation, "/decision/decided_at"),
                 }
             } else {
-                if status != "draft" {
+                // The next version of an issued quotation waits to be issued like a first draft.
+                let next = quotation.get("draft");
+                if status != "draft" && next.is_none() {
                     return None;
                 }
                 let (kind, named) = match customer {
@@ -591,14 +594,14 @@ pub(super) fn quotations(items: &[Value], convert: bool, now: &Now) -> Vec<Open>
                 };
                 Draft {
                     kind,
-                    record: RecordRef::new("sales-quotation", quotation_id, None),
+                    record: RecordRef::new("sales-quotation", quotation_id, number.as_deref()),
                     area: None,
                     params: vec![named],
                     detail: None,
                     refs: Vec::new(),
                     due: None,
                     severity: Severity::Info,
-                    since: text(quotation, "/created_at"),
+                    since: text(next.unwrap_or(quotation), "/created_at"),
                 }
             };
             Some(draft.open(now))

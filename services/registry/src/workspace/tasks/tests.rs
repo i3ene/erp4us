@@ -497,6 +497,20 @@ fn quotations_invoices_and_proposals() {
             "Choose the customer for quotation Press line"
         ]
     );
+    // The next version waits, whatever became of the one before.
+    for status in ["issued", "declined", "expired"] {
+        let mut revised = json!({"id": Uuid::from_u128(11).to_string(), "status": status,
+            "quotation_number": "SQ-00000011", "created_at": "2026-02-01T08:00:00Z",
+            "offer": {"customer": {"name": "Synthetic Customer"}, "subject": "Press line"},
+            "draft": {"version": 2, "created_at": "2026-03-05T08:00:00Z"}});
+        let open = sources::quotations(std::slice::from_ref(&revised), false, &now());
+        assert_eq!(open.len(), 1, "{status}");
+        assert_eq!(open[0].item.kind, "quotation-issue");
+        assert_eq!(open[0].item.record.number.as_deref(), Some("SQ-00000011"));
+        assert_eq!(open[0].item.since.as_deref(), Some("2026-03-05T08:00:00Z"));
+        revised.as_object_mut().unwrap().remove("draft");
+        assert!(sources::quotations(&[revised], false, &now()).is_empty());
+    }
     let invoices = sources::supplier_invoices(
         &[
             json!({"id": Uuid::from_u128(1).to_string(), "status": "exception", "overdue": false, "invoice": {"number": "R-1", "seller": {"name": "Synthetic Parts"}, "due_date": "2026-03-30"}}),
