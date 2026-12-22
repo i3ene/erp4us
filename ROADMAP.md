@@ -22,7 +22,7 @@ It keeps no ledger, chart of accounts, postings or period close.
 | 4. Purchase | See what is missing for an order, create purchase orders to suppliers | done | [#639](https://github.com/notbs-org/core/issues/639) |
 | 5. Goods receipt | Book incoming goods and allocate them to waiting orders | done | [#640](https://github.com/notbs-org/core/issues/640) |
 | 6. Shipment | Ship complete or partial orders with serial numbers where required and a delivery note | done | [#641](https://github.com/notbs-org/core/issues/641) |
-| 7. Assistant | Ask about any step and let it prepare the next action; answers from documents | done, documents in progress | [#642](https://github.com/notbs-org/core/issues/642) [#643](https://github.com/notbs-org/core/issues/643) [#675](https://github.com/notbs-org/core/issues/675) |
+| 7. Assistant | Ask about any step and let it prepare the next action; answers from documents | done | [#642](https://github.com/notbs-org/core/issues/642) [#643](https://github.com/notbs-org/core/issues/643) [#675](https://github.com/notbs-org/core/issues/675) |
 | 8. Install | Self-host the whole stack with a few commands | done, including confirmed updates | [Platform #262](https://github.com/notbs-org/platform/issues/262) |
 
 The [Workspace](https://github.com/notbs-org/ui) covers the business process.
@@ -32,10 +32,10 @@ See [Using Not Another Business System](https://notbs.org/docs/using-nabs/) for 
 
 - Inbound mail: forward a document, get a prepared proposal ([#652](https://github.com/notbs-org/core/issues/652)).
 - Company profile changes prepared by the assistant ([#696](https://github.com/notbs-org/core/issues/696)).
-- Every Goal 1 action without a language model ([#690](https://github.com/notbs-org/core/issues/690)).
 
-Invoices, incoming payments, supplier invoices, open items and the export to the tax advisor are done.
-Still open from invoicing: bank statement import and receiving e-invoices.
+Invoices, incoming payments, supplier invoices including received e-invoices, open items and the export to
+the tax advisor are done. Every Goal 1 action also works without a language model.
+Still open from invoicing: bank statement import.
 
 The reference scenario for the whole goal is the end-to-end test
 [tests/integration/machine_builder.py](tests/integration/machine_builder.py).
