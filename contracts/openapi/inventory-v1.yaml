@@ -2238,7 +2238,7 @@ components:
         purchase_order_number: { oneOf: [{ type: string, pattern: '^[A-Z0-9-]{1,32}$' }, { type: 'null' }] }
         sales_order_id: { oneOf: [{ $ref: '#/components/schemas/CanonicalId' }, { type: 'null' }] }
         state: { enum: [open, received, cancelled] }
-        expected_date: { oneOf: [{ type: string, format: date }, { type: 'null' }] }
+        expected_date: { description: 'The latest date the supplier confirmed, else the date planned when the order was issued.', oneOf: [{ type: string, format: date }, { type: 'null' }] }
         lines:
           type: array
           maxItems: 50
@@ -2502,7 +2502,7 @@ components:
                     purchase_order_id: { $ref: '#/components/schemas/CanonicalId' }
                     purchase_order_number: { oneOf: [{ type: string, pattern: '^[A-Z0-9-]{1,32}$' }, { type: 'null' }] }
                     line_id: { $ref: '#/components/schemas/CanonicalId' }
-                    expected_date: { oneOf: [{ type: string, format: date }, { type: 'null' }] }
+                    expected_date: { description: 'The latest date the supplier confirmed, else the date planned when the order was issued.', oneOf: [{ type: string, format: date }, { type: 'null' }] }
                     ordered: { $ref: '#/components/schemas/ReceiptQuantity' }
                     received: { $ref: '#/components/schemas/ReceiptQuantity' }
                     open: { $ref: '#/components/schemas/ReceiptQuantity' }
