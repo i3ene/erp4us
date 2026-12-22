@@ -36,9 +36,6 @@ uuid = { workspace = true, features = ["v4"] }
 [dev-dependencies]
 miniz_oxide = "=0.8.9"
 png = "=0.18.1"
-http-body-util = "=0.1.5"
-hyper = { version = "=1.12.0", features = ["client", "http1"] }
-hyper-util = { version = "=0.1.21", features = ["tokio"] }
 
 [lints]
 workspace = true
