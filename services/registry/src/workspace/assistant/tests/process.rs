@@ -641,6 +641,51 @@ async fn can_we_deliver_order_42_on_a_day_is_answered_without_a_model_with_the_l
 }
 
 #[tokio::test]
+async fn an_overdue_purchase_order_is_no_promise_for_the_delivery() {
+    let mut late = late_assembly("2099-01-08");
+    late["lines"][0]["sources"][0]["latest_part"]["was_due"] = json!("2026-12-01");
+    late["lines"][1]["sources"][0]["was_due"] = json!("2026-12-01");
+    let owner = owner(vec![
+        ("/v1/sales/order-directory/combined", 200, directory()),
+        (
+            "/v1/procurement/sales-orders/00000000-0000-4000-8000-0000000000c1/delivery-date-proposal",
+            200,
+            late,
+        ),
+    ])
+    .await;
+    let permissions = [PROCESS.as_slice(), &["master-data.partner.read"]].concat();
+    let gateway = Gateway::start_with_config(&permissions, config(&owner, None), None).await;
+    for (question, parts) in [
+        (
+            "Can we deliver order 42 on 2099-01-09?",
+            [
+                "Only if the overdue goods come today: order SO-00000042 can then be delivered on \
+                 Friday 2099-01-09",
+                "SPR-2005 on PO-00000007, was due on 2026-12-01, not here yet, plus 2 days",
+                "1 EA on PO-00000007 (was due on 2026-12-01, not here yet)",
+                "ask the supplier for a new date.",
+            ],
+        ),
+        (
+            "Können wir Auftrag 42 am 09.01.2099 liefern?",
+            [
+                "Nur wenn die überfällige Ware heute kommt: Dann kann Auftrag SO-00000042",
+                "SPR-2005 auf PO-00000007, war am 01.12.2026 fällig, noch nicht da, plus 2 Tage",
+                "1 EA aus PO-00000007 (war am 01.12.2026 fällig, noch nicht da)",
+                "frage beim Lieferanten nach einem neuen Termin.",
+            ],
+        ),
+    ] {
+        let (status, body) = gateway.send(TENANT, &json!({"text": question})).await;
+        assert_eq!(status, 200, "{body}");
+        let answer = body["answer"].as_str().unwrap();
+        assert!(answer.starts_with(parts[0]), "{answer}");
+        assert!(parts.iter().all(|part| answer.contains(part)), "{answer}");
+    }
+}
+
+#[tokio::test]
 async fn the_supplier_file_names_overdue_purchase_orders_and_what_is_left_out() {
     const SUPPLIER_ID: &str = "00000000-0000-4000-8000-0000000000e1";
     let supplier = json!({"id": SUPPLIER_ID, "code": "L-20001", "name": "Synthetic Works",

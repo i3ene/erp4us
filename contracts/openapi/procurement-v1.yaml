@@ -2707,6 +2707,7 @@ components:
               enum: [confirmed, expected]
             purchase_order_id: { $ref: '#/components/schemas/CanonicalId' }
             purchase_order_number: { oneOf: [{ $ref: '#/components/schemas/PurchaseOrderNumber' }, { type: 'null' }] }
+            was_due: { type: string, format: date, description: 'The confirmed or expected day, only once it has passed: the goods are late, and date is today because they cannot come earlier.' }
         - type: object
           additionalProperties: false
           required: [source, quantity, date, supplier, lead_time_days]
@@ -2751,6 +2752,7 @@ components:
         purchase_order_id: { oneOf: [{ $ref: '#/components/schemas/CanonicalId' }, { type: 'null' }] }
         purchase_order_number: { oneOf: [{ $ref: '#/components/schemas/PurchaseOrderNumber' }, { type: 'null' }] }
         date_basis: { oneOf: [{ enum: [confirmed, expected] }, { type: 'null' }] }
+        was_due: { type: string, format: date, description: 'The confirmed or expected day of that purchase order, only once it has passed.' }
     DeliveryDateLine:
       allOf:
         - { $ref: '#/components/schemas/OrderPart' }
