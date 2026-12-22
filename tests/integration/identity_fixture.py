@@ -74,7 +74,8 @@ DEMO_SEED_PERMISSIONS = SEED_PERMISSIONS + [
         "reservation.read", "purchase-receipt.write", "shipment.write", "instance.read", "instance.change")),
     *(f"sales.{grant}" for grant in (
         "quotation.read", "quotation.draft.write", "quotation.issue", "quotation.record-decision",
-        "quotation.convert", "order.read", "order.draft.create", "order.confirm", "order.service-done",
+        "quotation.convert", "calculation.read", "calculation.write",
+        "order.read", "order.draft.create", "order.confirm", "order.service-done",
         "invoice.issue", "invoice.read", "payment.record")),
     *(f"procurement.purchase-order.{grant}" for grant in ("read", "draft.write", "issue", "confirmation.write")),
     *(f"procurement.supplier-invoice.{grant}" for grant in ("read", "receive", "approve", "export")),
@@ -85,6 +86,7 @@ DEMO_SEED_PERMISSIONS = SEED_PERMISSIONS + [
         "article-substitution.read", "article-substitution.write", "article-image.read", "article-image.write")),
     *(f"manufacturing.bom-revision.{grant}" for grant in ("create", "draft", "release")),
     "manufacturing.settings.write", "manufacturing.plan.read",
+    "sales.calculation.read", "sales.calculation.write",
     "sales.tag.assign", "procurement.tag.assign", "manufacturing.tag.assign", "documents.tag.assign",
 ]
 # The bookstore (tools/seed/bookstore.py, tests/integration/bookstore.py): its own tenant, loaded by
@@ -189,6 +191,7 @@ def initialize():
                     "master-data.import.check", "master-data.import.apply",
                     "manufacturing.plan.read", "manufacturing.settings.write", "sales.order.read",
                     "sales.order.draft.create", *quote_permissions,
+                    "sales.calculation.read", "sales.calculation.write",
                     "sales.order.confirm", "sales.order.change", "sales.order.cancel",
                     "inventory.reservation.read",
                     PURCHASE_READ, MANUAL_DRAFT_READ, MANUAL_DRAFT_WRITE,

@@ -613,6 +613,7 @@ def check_sales_values(sales):
     assert not order.is_valid({**example["order"], "total": "7471.50"})
     check_sales_order_changes(sales)
     check_sales_quotations(sales)
+    check_sales_calculation(sales)
     invoice = load(ROOT / "examples/sales/invoice-v1.json")
     api_validator(sales, "IssueInvoice", path=path).validate(invoice["issue"])
     api_validator(sales, "Invoice", path=path).validate(invoice["invoice"])
@@ -698,6 +699,21 @@ def check_sales_order_changes(sales):
         load(ROOT / "examples/nats/sales-order-confirmed-v1.json"))
 
 
+def check_sales_calculation(sales):
+    path = ROOT / "openapi/sales-v1.yaml"
+    example = load(ROOT / "examples/sales/calculation-v1.json")
+    calculation, changes, version = (example[key] for key in ("calculation", "changes", "version"))
+    api_validator(sales, "Calculation", path=path).validate(calculation)
+    api_validator(sales, "CalculationChanges", path=path).validate(changes)
+    api_validator(sales, "QuotationVersion", path=path).validate(version)
+    # The approved example, and packages that add up to the total.
+    prices = [item["figures"]["price"]["amount"] for item in calculation["packages"]]
+    assert prices == ["55200.00", "27200.00", "10500.00", "16000.00", "28900.00"]
+    assert calculation["figures"]["before_rounding"]["amount"] == "137670.75"
+    # What the customer's version says holds nothing internal.
+    assert not any(word in json.dumps(version) for word in ("margin", "hours", "markup", "calculation", "cost"))
+
+
 def check_sales_quotations(sales):
     path = ROOT / "openapi/sales-v1.yaml"
     example = load(ROOT / "examples/sales/quotation-multi-line-v1.json")
@@ -707,8 +723,15 @@ def check_sales_quotations(sales):
     quotation.validate(example["quotation"])
     offer = example["create_quotation"]["offer"]
     line = offer["lines"][0]
-    for lines in ([], [line] * 51):
-        assert not create.is_valid({**example["create_quotation"], "offer": {**offer, "lines": lines}})
+    assert not create.is_valid({**example["create_quotation"], "offer": {**offer, "lines": [line] * 51}})
+    # A draft may start empty; a free line needs a title and its own price.
+    assert create.is_valid({**example["create_quotation"], "offer": {**offer, "lines": []}})
+    free = {"title": "Synthetic loading cell", "quantity": {"value": "1", "unit": "LS"},
+            "unit_price": {"amount": "55200", "currency": "EUR", "per": {"value": "1", "unit": "LS"}}}
+    assert create.is_valid({**example["create_quotation"], "offer": {**offer, "lines": [free]}})
+    for field in ("title", "unit_price"):
+        broken = {key: value for key, value in free.items() if key != field}
+        assert not create.is_valid({**example["create_quotation"], "offer": {**offer, "lines": [broken]}}), field
     assert create.is_valid({**example["create_quotation"], "offer": {**offer, "lines": [line] * 50}})
     article = {key: line[key] for key in ("sku", "quantity")}
     assert create.is_valid({**example["create_quotation"], "offer": {**offer, "lines": [article]}})
