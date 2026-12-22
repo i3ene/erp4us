@@ -25,6 +25,7 @@ mod confirmation;
 mod documents;
 mod events;
 mod from_mail;
+mod offer;
 mod process;
 mod register;
 mod retrieval;

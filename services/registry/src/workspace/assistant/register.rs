@@ -11,6 +11,7 @@
 //! duplicate is noticed before it exists. Nothing is written until the person confirms.
 use super::{
     actions::{self, Command, Item, Kind, Party, Prepared, Wanted},
+    offer,
     process::{Language, Run, text},
     tools::{Outcome, Tool},
 };
@@ -334,9 +335,9 @@ fn inquiry(text: &str) -> bool {
     ])
 }
 
-/// What a question about an attached file asks for: a partner when it names one, a quotation
-/// when the file is a customer's inquiry and the question names no article, else an Article
-/// (the usual case: a datasheet or a supplier's quotation).
+/// What a question about an attached file asks for: a purchase order when it says to order, a
+/// partner when it names one, a quotation when the file is a customer's inquiry and the question
+/// names no article, else an Article (the usual case: a datasheet or a supplier's quotation).
 pub(in crate::workspace) fn from_attached(
     question: &str,
     attached: Attached,
@@ -398,6 +399,9 @@ pub(in crate::workspace) fn from_attached(
     };
     let names_article = lower.contains("artikel") || lower.contains("article");
     let command = match role {
+        None | Some(Role::Supplier) if !names_article && offer::asks_to_order(question) => {
+            Command::Offer(attached)
+        }
         None if !names_article && inquiry(&attached.text) => Command::Inquiry(attached),
         Some(role) => Command::Partner {
             role,
@@ -673,7 +677,7 @@ const LEGAL_FORMS: &[&str] = &[
 ];
 
 /// The lines of a letter that name a company, each once, at most five.
-fn companies(text: &str) -> Vec<String> {
+pub(super) fn companies(text: &str) -> Vec<String> {
     let mut found: Vec<String> = Vec::new();
     for name in text
         .lines()
@@ -749,7 +753,7 @@ pub(super) fn partner_facts(text: &str) -> PartnerFacts {
 
 // --- preparing ------------------------------------------------------------------------
 
-fn say_source(run: &mut Run<'_>, attached: &Attached) {
+pub(super) fn say_source(run: &mut Run<'_>, attached: &Attached) {
     let label = text(&attached.source["label"])
         .unwrap_or(&attached.file_name)
         .to_owned();
@@ -956,7 +960,7 @@ fn cents(amount: &str) -> String {
 }
 
 /// The one supplier whose name matches `named`: (id, code, name).
-async fn known_supplier(
+pub(super) async fn known_supplier(
     run: &mut Run<'_>,
     named: &str,
 ) -> Result<Option<(String, String, String)>, StatusCode> {
@@ -1667,6 +1671,15 @@ pub(in crate::workspace) async fn read_request(
                 text: attachment["text"].as_str().unwrap_or_default().to_owned(),
                 sender: sender.clone(),
             }
+        })
+        // A supplier's offer forwarded as the mail itself.
+        .or_else(|| {
+            offer::forwarded(&body).map(|offer| Attached {
+                source: json!({"kind": "assistant-request", "id": id, "label": subject}),
+                file_name: "E-Mail".to_owned(),
+                text: offer.to_owned(),
+                sender: sender.clone(),
+            })
         });
     Ok(Some(MailRequest {
         lines,

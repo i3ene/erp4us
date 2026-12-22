@@ -6,7 +6,7 @@
 use super::{
     amount, assembly,
     company::{self, Address},
-    delivery, mail,
+    delivery, mail, offer,
     process::{Language, Run, chosen, de_date, part, quantity, text},
     register::{self, Attached, Like, Role},
     stock,
@@ -412,6 +412,8 @@ pub(super) enum Command {
     Like(Like),
     /// A quotation for the customer inquiry in a file.
     Inquiry(Attached),
+    /// A purchase order for stock with the lines of a supplier's offer in a file.
+    Offer(Attached),
     /// "Tagge die Servoantriebe mit #Antrieb": Articles, or partners of a role.
     Tagging {
         role: Option<Role>,
@@ -436,7 +438,7 @@ impl Command {
             Self::Remainder { .. } => Kind::OrderRemainderCancellation,
             Self::DeliveryDate(_) => Kind::OrderDeliveryDate,
             Self::Reorder => Kind::ReorderPurchaseOrders,
-            Self::StockPurchase { .. } => Kind::StockPurchaseOrder,
+            Self::StockPurchase { .. } | Self::Offer(_) => Kind::StockPurchaseOrder,
             Self::QuotationMail(_) => Kind::QuotationMail,
             Self::InvoiceMail(_) => Kind::InvoiceMail,
             Self::PurchaseOrderMail(_) => Kind::PurchaseOrderMail,
@@ -1296,6 +1298,7 @@ pub(super) async fn prepare(command: Command, run: &mut Run<'_>) -> Result<(), S
         } => register::prepare_partner(run, role, name, contact, attached).await,
         Command::Like(like) => register::prepare_like(run, like).await,
         Command::Inquiry(attached) => register::prepare_inquiry(run, &attached).await,
+        Command::Offer(attached) => offer::prepare(run, attached).await,
         Command::Tagging { role, subject, tag } => tagging::prepare(run, role, subject, tag).await,
         Command::CompanyAddress(address) => company::prepare(run, address).await,
     }
@@ -1622,8 +1625,7 @@ pub(super) async fn prepare_quotation(
     Ok(())
 }
 
-/// A purchase order for stock from the named supplier. Procurement prices each article line
-/// at its purchase price when it saves the draft; nothing is ordered until it is issued.
+/// A purchase order for stock from the named supplier.
 async fn prepare_stock_purchase(
     run: &mut Run<'_>,
     supplier: String,
@@ -1632,16 +1634,52 @@ async fn prepare_stock_purchase(
     let Some(supplier) = partner(run, Party::Name(supplier), "supplier").await? else {
         return Ok(());
     };
-    let mut body_lines = Vec::with_capacity(wanted.len());
     let mut lines = Vec::with_capacity(wanted.len());
-    let mut said = Vec::with_capacity(wanted.len());
     for line in wanted {
         let Some((sku, name)) = article(run, line.item).await? else {
             return Ok(());
         };
-        said.push(format!("{} EA {sku} {name}", line.quantity));
-        body_lines.push(json!({"sku": sku, "quantity": count(line.quantity)}));
-        lines.push(json!({"sku": sku, "name": name, "quantity": count(line.quantity)}));
+        lines.push(StockLine {
+            quantity: line.quantity,
+            sku,
+            name,
+            unit_price: None,
+        });
+    }
+    propose_stock_purchase(run, supplier, lines, None);
+    Ok(())
+}
+
+pub(super) struct StockLine {
+    pub(super) quantity: u32,
+    pub(super) sku: String,
+    pub(super) name: String,
+    /// Without one, Procurement takes the article's purchase price when it saves the draft.
+    pub(super) unit_price: Option<UnitPrice>,
+}
+
+/// Propose the draft; nothing is ordered until it is issued. `source` is the file it is from.
+pub(super) fn propose_stock_purchase(
+    run: &mut Run<'_>,
+    supplier: Value,
+    stock_lines: Vec<StockLine>,
+    source: Option<Value>,
+) {
+    let mut body_lines = Vec::with_capacity(stock_lines.len());
+    let mut lines = Vec::with_capacity(stock_lines.len());
+    let mut said = Vec::with_capacity(stock_lines.len());
+    for line in stock_lines {
+        let mut shown = format!("{} EA {} {}", line.quantity, line.sku, line.name);
+        let mut body = json!({"sku": line.sku, "quantity": count(line.quantity)});
+        if let Some(price) = line.unit_price {
+            shown.push_str(" @ ");
+            shown.push_str(&shown_price(&price, run.language));
+            body["unit_price"] = json!(price);
+        }
+        said.push(shown);
+        body_lines.push(body.clone());
+        body["name"] = json!(line.name);
+        lines.push(body);
     }
     let who = format!(
         "{} ({})",
@@ -1649,10 +1687,26 @@ async fn prepare_stock_purchase(
         text(&supplier["code"]).unwrap_or_default()
     );
     let list = said.join("; ");
+    let priced = lines.iter().filter(|line| line["unit_price"].is_object());
+    let (pricing, preise) = match priced.count() {
+        0 => (
+            " Procurement prices it at each article's purchase price when it saves the draft;",
+            " Procurement setzt beim Speichern den Einkaufspreis jedes Artikels ein;",
+        ),
+        count if count < lines.len() => (
+            " Where no price is shown, Procurement takes the article's purchase price when it saves the draft;",
+            " Wo kein Preis steht, setzt Procurement beim Speichern den Einkaufspreis des Artikels ein;",
+        ),
+        _ => ("", ""),
+    };
     run.say(
-        format!("Create a draft purchase order for stock from {who}: {list}. Procurement prices it at each article's purchase price when it saves the draft; nothing is sent to the supplier until the order is issued."),
-        format!("Lagerbestellung als Entwurf bei {who} anlegen: {list}. Procurement setzt beim Speichern den Einkaufspreis jedes Artikels ein; an den Lieferanten geht nichts, bevor die Bestellung freigegeben ist."),
+        format!("Create a draft purchase order for stock from {who}: {list}.{pricing} nothing is sent to the supplier until the order is issued."),
+        format!("Lagerbestellung als Entwurf bei {who} anlegen: {list}.{preise} an den Lieferanten geht nichts, bevor die Bestellung freigegeben ist."),
     );
+    let mut details = json!({"supplier": supplier, "lines": lines});
+    if let Some(source) = source {
+        details["source"] = source;
+    }
     run.prepared = Some(Prepared {
         kind: Kind::StockPurchaseOrder,
         path: "/v1/procurement/order-purchase-orders".to_owned(),
@@ -1662,9 +1716,8 @@ async fn prepare_stock_purchase(
             "lines": body_lines,
         }),
         summary: String::new(),
-        details: json!({"supplier": supplier, "lines": lines}),
+        details,
     });
-    Ok(())
 }
 
 async fn prepare_conversion(run: &mut Run<'_>, number: &str) -> Result<(), StatusCode> {
