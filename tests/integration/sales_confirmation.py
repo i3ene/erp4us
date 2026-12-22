@@ -48,6 +48,19 @@ def mongo_confirmation(order_id):
                       ".confirmation || null))")
 
 
+def check_late_order_filter(order_id):
+    """A late order read by its ID is the only row, not the first of every order."""
+    def set_date(change):
+        assert mongo_eval(COMPOSE, "print(db.getSiblingDB('sales').orders.updateOne("
+                          f"{{'draft.id': {json.dumps(order_id)}}}, {json.dumps(change)}).modifiedCount)") == 1
+
+    set_date({"$set": {"draft.delivery_date": "2026-01-05"}})
+    status, _, page = request(f"/v1/sales/order-directory/combined?order_id={order_id}", origin=ORIGIN)
+    set_date({"$unset": {"draft.delivery_date": ""}})
+    assert status == 200 and page["next_after"] is None
+    assert [(item["order"]["id"], item["late"]) for item in page["items"]] == [(order_id, True)]
+
+
 def main():
     wait_until_ready(ORIGIN)
     status, _, customers = request("/v1/partners?role=customer&after=BZ")
@@ -158,6 +171,7 @@ def main():
     assert sorted(base64.b64decode(replay["hdrs"]).decode().splitlines()) == sorted(headers.splitlines())
     assert subject_count() == baseline + 2
     assert request(path, origin=ORIGIN)[2] == confirmed
+    check_late_order_filter(draft["id"])
     print("Atomic Sales confirmation, NATS outage/recovery and stable at-least-once replay passed")
 
 

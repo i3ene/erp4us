@@ -486,9 +486,8 @@ impl Store {
             }
         };
         let mut legacy_query = LEGACY.rest_query(scope, filter, after.as_ref(), Kind::Legacy);
-        if !late_ids.is_empty() {
-            legacy_query.insert(LEGACY.id, doc! {"$nin": late_ids});
-        }
+        // Beside the filter, which can name order IDs itself.
+        legacy_query.insert("$nor", vec![doc! { LEGACY.id: { "$in": late_ids } }]);
         let partials = partial::collection(self.database());
         let legacy = read_rows(&self.orders, legacy_query, &LEGACY, cap);
         let partial = read_rows(
