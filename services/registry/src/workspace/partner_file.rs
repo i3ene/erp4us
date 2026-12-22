@@ -370,13 +370,16 @@ fn purchased(order: &Value) -> Option<(String, Option<Money>)> {
 }
 
 fn billed(invoice: &Value) -> Option<(String, Option<Money>)> {
-    let amount = text(invoice, "/invoice/totals/due").and_then(|amount| {
-        invoice_money(
-            &amount,
-            &text(invoice, "/invoice/currency").unwrap_or_default(),
-        )
-    });
-    Some((text(invoice, "/invoice/issue_date")?, amount))
+    Some((text(invoice, "/invoice/issue_date")?, amount_due(invoice)))
+}
+
+/// What a supplier invoice asks for; what a credit note gives back is negative.
+fn amount_due(invoice: &Value) -> Option<Money> {
+    let mut amount = text(invoice, "/invoice/totals/due")?;
+    if invoice["invoice"]["kind"] == "credit_note" {
+        amount = format!("-{}", amount.trim_start_matches('-'));
+    }
+    invoice_money(&amount, &text(invoice, "/invoice/currency")?)
 }
 
 // --- Customer parts (pure) ------------------------------------------------------------------
@@ -1007,9 +1010,7 @@ pub(super) fn supplier_invoices(items: &[Value], parts: &mut Parts) {
         let number = text(invoice, "/invoice/number").unwrap_or_default();
         let record = RecordRef::new("supplier-invoice", invoice_id, Some(&number));
         let state = text(invoice, "/status").unwrap_or_default();
-        let currency = text(invoice, "/invoice/currency").unwrap_or_default();
-        let amount = text(invoice, "/invoice/totals/due")
-            .and_then(|amount| invoice_money(&amount, &currency));
+        let amount = amount_due(invoice);
         let due = text(invoice, "/invoice/due_date").unwrap_or_default();
         let late = invoice.get("overdue").and_then(Value::as_bool) == Some(true);
         if matches!(state.as_str(), "matched" | "exception" | "approved") {

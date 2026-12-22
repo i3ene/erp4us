@@ -212,6 +212,10 @@ fn overdue_purchase_orders_and_supplier_invoices_are_exceptions() {
                    "totals": {"due": "119.5"}}}),
             json!({"id": C, "status": "paid", "overdue": false, "invoice": {"number": "L-2",
                    "issue_date": "2026-10-01", "currency": "EUR", "totals": {"due": "10.00"}}}),
+            // A credit note lowers what is open.
+            json!({"id": A, "status": "approved", "overdue": false, "invoice": {"number": "L-3",
+                   "kind": "credit_note", "issue_date": "2026-11-02", "due_date": "2026-11-15",
+                   "currency": "EUR", "totals": {"due": "19.50"}}}),
         ],
         &mut parts,
     );
@@ -232,7 +236,8 @@ fn overdue_purchase_orders_and_supplier_invoices_are_exceptions() {
     let open = figure(&parts, "open_purchase_orders");
     assert_eq!((open.count, open.overdue), (Some(1), Some(1)));
     let invoices = figure(&parts, "open_supplier_invoices");
-    assert_eq!(amounts(invoices), vec!["119.50 EUR"]);
+    assert_eq!(amounts(invoices), vec!["100.00 EUR"]);
+    assert_eq!((invoices.count, invoices.overdue), (Some(2), Some(1)));
 }
 
 #[test]

@@ -380,7 +380,7 @@ impl Store {
     }
 
     /// Invoices waiting for a decision, those of them with deviations, and approved invoices
-    /// past their due date.
+    /// past their due date, without credit notes.
     pub(crate) async fn attention(
         &self,
         scope: Scope,
@@ -397,9 +397,13 @@ impl Store {
                 .await
                 .map_err(failed)?,
             count(doc! {"status": "exception"}).await.map_err(failed)?,
-            count(doc! {"status": "approved", "invoice.due_date": {"$lt": today}})
-                .await
-                .map_err(failed)?,
+            count(doc! {
+                "status": "approved",
+                "invoice.kind": "invoice",
+                "invoice.due_date": {"$lt": today},
+            })
+            .await
+            .map_err(failed)?,
         ))
     }
 

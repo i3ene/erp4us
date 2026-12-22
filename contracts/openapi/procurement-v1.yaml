@@ -1226,7 +1226,7 @@ paths:
     get:
       operationId: exportSupplierInvoices
       description: >-
-        The invoices of `GET /v1/procurement/supplier-invoices` as a file. Takes the filters of the list, without limit and cursor, and holds every matching row. `q` finds a text in number, supplier and purchase order, `overdue` keeps overdue ones, `to_check` those waiting for a decision.
+        The invoices of `GET /v1/procurement/supplier-invoices` as a file. Takes the filters of the list, without limit and cursor, and holds every matching row. `q` finds a text in number, supplier and purchase order, `overdue` keeps overdue ones, `to_check` those waiting for a decision. Credit notes have negative amounts, as in the open items.
       responses:
         '200': { $ref: '#/components/responses/TableFile' }
         '204': { $ref: '#/components/responses/TableRows' }
@@ -1715,7 +1715,7 @@ components:
         id: { $ref: '#/components/schemas/CanonicalId' }
         revision: { type: integer, minimum: 1 }
         status: { $ref: '#/components/schemas/SupplierInvoiceStatus' }
-        overdue: { type: boolean, description: Approved, not paid and past the due date. }
+        overdue: { type: boolean, description: "Approved, not paid and past the due date. Never for a credit note: there is nothing to pay." }
         source:
           type: object
           required: [kind]
