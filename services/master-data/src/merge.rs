@@ -22,7 +22,7 @@ use axum::{
 };
 use mongodb::{
     ClientSession,
-    bson::{Document, doc},
+    bson::{Bson, Document, doc},
 };
 use nabs_identity::Auth;
 use nabs_record_tags::{RecordTags, TagChange};
@@ -150,6 +150,15 @@ async fn move_tags(
         .await
         .map_err(|refusal| Box::new(refusal.into_response()))?;
     Ok(count)
+}
+
+/// The duplicate's commercial roles the kept partner does not have yet.
+fn missing_roles(duplicate: &Document, kept: &Document) -> Vec<Bson> {
+    let roles = |row: &Document| row.get_array("roles").cloned().unwrap_or_default();
+    let have = roles(kept);
+    let mut missing = roles(duplicate);
+    missing.retain(|role| !have.contains(role));
+    missing
 }
 
 fn lifecycle(row: &Document) -> &str {
@@ -297,7 +306,9 @@ async fn partners(
         for id in [command.duplicate_id, command.kept_id] {
             let row = collection
                 .find_one(Store::scoped_id(scope, id))
-                .projection(doc! { "code": 1, "name": 1, "revision": 1, "merged_into": 1 })
+                .projection(
+                    doc! { "code": 1, "name": 1, "roles": 1, "revision": 1, "merged_into": 1 },
+                )
                 .await
                 .map_err(|error| unavailable("merge_partners", error))?;
             let Some(row) = row else {
@@ -345,6 +356,28 @@ async fn partners(
         let moved_tags = move_tags(store.partner_tags(), scope, duplicate.id, kept.id)
             .await
             .map_err(|response| *response)?;
+        let roles = missing_roles(&rows[0], &rows[1]);
+        if !roles.is_empty() {
+            let mut filter = Store::scoped_id(scope, kept.id);
+            filter.insert("merged_into", doc! { "$exists": false });
+            let updated = collection
+                .update_one(
+                    filter,
+                    doc! {
+                        "$addToSet": { "roles": { "$each": roles } },
+                        "$set": { "updated_by": scope.actor.to_string() },
+                        "$inc": { "revision": 1 },
+                    },
+                )
+                .await
+                .map_err(|error| unavailable("merge_partners", error))?;
+            if updated.matched_count == 0 {
+                return Err(problem(
+                    StatusCode::CONFLICT,
+                    "The partner changed meanwhile; try again",
+                ));
+            }
+        }
         let mut filter = Store::scoped_id(scope, duplicate.id);
         filter.insert("revision", revision);
         filter.insert("merged_into", doc! { "$exists": false });
@@ -410,5 +443,13 @@ mod tests {
         let side = side(&row, "code").unwrap();
         assert_eq!((side.code.as_str(), side.name.as_str()), ("K-1", "Muster"));
         assert_eq!(lifecycle(&doc! {}), "active");
+    }
+
+    #[test]
+    fn the_kept_partner_misses_only_roles_it_does_not_have() {
+        let customer = doc! { "roles": ["customer"] };
+        let both = doc! { "roles": ["customer", "supplier"] };
+        assert_eq!(missing_roles(&both, &customer), [Bson::from("supplier")]);
+        assert!(missing_roles(&customer, &both).is_empty());
     }
 }
