@@ -76,11 +76,16 @@ QUOTATION = str(uuid4())
 QUOTATION_PDF = doc.pdf("SQ-00000012")
 PURCHASE_ORDER = str(uuid4())
 PURCHASE_ORDER_PDF = doc.pdf("PO-00000007")
+INTAKE_PATH = "/internal/v1/procurement/supplier-invoices/from-mail"
+INVOICES = {"first.xml": str(uuid4()), "second.xml": str(uuid4())}
+# What was handed to the supplier invoice check, and what the first answer waits for.
+HANDED_OVER, MAY_ANSWER = [], threading.Event()
 
 
 @contextmanager
 def quotation_owner():
-    """Stand-ins for the printable quotation and purchase order: `{path}/pdf` of one record each."""
+    """Stand-ins for the printable quotation and purchase order, `{path}/pdf` of one record each, and
+    for the supplier invoice check."""
     printable = {
         f"/v1/sales/quotations/{QUOTATION}/pdf": ("SQ-00000012.pdf", QUOTATION_PDF),
         f"/v1/procurement/order-purchase-orders/{PURCHASE_ORDER}/pdf": ("PO-00000007.pdf", PURCHASE_ORDER_PDF),
@@ -100,6 +105,17 @@ def quotation_owner():
                 self.send_response(404)
                 self.send_header("Content-Length", "0")
                 self.end_headers()
+
+        def do_POST(self):
+            command = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            assert self.path == INTAKE_PATH, self.path
+            HANDED_OVER.append(command["file_name"])
+            MAY_ANSWER.wait(20)
+            body = json.dumps({"id": INVOICES[command["file_name"]]}).encode()
+            self.send_response(201)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
 
         def log_message(self, *_):
             pass
@@ -466,6 +482,33 @@ def exercise_work(call, ports):
     assert not any(b"ab-4711@supplier.example" in raw for raw in inbox(ports)[1])
 
 
+def exercise_invoices(call, ports):
+    """Two e-invoices of one mail are handed over; what a person did meanwhile stays."""
+    message = EmailMessage()
+    message["From"], message["To"], message["Subject"] = SUPPLIER, ADDRESS, "Rechnungen"
+    message["Message-ID"] = "<invoices@supplier.example>"
+    message.set_content("Anbei zwei Rechnungen.")
+    for name in INVOICES:
+        xml = f'<Invoice xmlns="urn:oasis:names:specification:ubl:schema:xsd:Invoice-2"><!-- {name} --></Invoice>'
+        message.add_attachment(xml.encode(), maintype="application", subtype="xml", filename=name)
+    with smtplib.SMTP("127.0.0.1", ports["smtp"], timeout=10) as smtp:
+        smtp.send_message(message)
+    eventually(lambda: HANDED_OVER, "the first e-invoice handed over")
+    mail = next(item for item in call.ok(200, "GET", "/v1/documents/mail?direction=inbound")["items"]
+                if item["message_id"] == "invoices@supplier.example")
+    call.ok(200, "POST", f"/v1/documents/mail/{mail['id']}/done")
+    MAY_ANSWER.set()
+
+    def taken():
+        found = call.ok(200, "GET", f"/v1/documents/mail/{mail['id']}")
+        return found if len(HANDED_OVER) >= 2 and all(h["state"] == "done" for h in found["handoffs"]) else None
+    eventually(taken, "both e-invoices taken over")
+    found = taken()
+    assert HANDED_OVER == list(INVOICES), HANDED_OVER
+    assert found["work"]["state"] == "done", found["work"]
+    assert {r["id"] for r in found["references"] if r["kind"] == "supplier-invoice"} == set(INVOICES.values()), found
+
+
 def exercise_mailboxes(call, ports):
     """Several mailboxes with purposes for a company set up in Administration."""
     path = "/v1/documents/mailboxes"
@@ -590,7 +633,9 @@ def main():
             key.write_bytes(os.urandom(32))
             extra = {"NABS_DOCUMENTS_MAIL_FILE": str(mail_file(directory, ports)),
                      "NABS_DOCUMENTS_MAIL_KEY_FILE": str(key),
-                     "DOCUMENTS_MAIL_POLL_SECONDS": "1"}
+                     "DOCUMENTS_MAIL_POLL_SECONDS": "1",
+                     "NABS_DOCUMENTS_PROCUREMENT_INTAKE": f"127.0.0.1:{quotations['sales-quotation']['port']}",
+                     "NABS_DOCUMENTS_PROCUREMENT_INTAKE_KEY_FILE": str(key)}
             owners = doc.article_owner(md_port) | quotations
             with doc.documents(uris["documents"], directory, s3, owners,
                                log="documents-mail.log", extra_env=extra) as port:
@@ -601,12 +646,13 @@ def main():
                 exercise_panel(call, ports)
                 exercise_thread(call, ports)
                 exercise_work(call, ports)
+                exercise_invoices(call, ports)
                 exercise_mailboxes(call, ports)
                 exercise_assistant(call, ports)
             log = (Path(directory) / "documents-mail.log").read_text()
             assert PASSWORD not in log and "wrong-synthetic-pass" not in log, "a mail password reached the log"
             assert ASSISTANT_PASSWORD not in log, "the assistant's mail password reached the log"
-    print("Documents mail: inbound once per Message-ID, connection test, idempotent sending, settings from Administration, threads and mail as work passed")
+    print("Documents mail: inbound once per Message-ID, connection test, idempotent sending, settings from Administration, threads, mail as work and handed-over e-invoices passed")
 
 
 if __name__ == "__main__":
