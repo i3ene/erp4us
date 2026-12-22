@@ -71,7 +71,6 @@ pub(crate) struct Purchase {
     pub purchase_order_id: Uuid,
     pub purchase_order_number: String,
     pub supplier: Supplier,
-    pub quantity: Pieces,
     pub unit_price: UnitPrice,
     pub article_version: Option<ArticleVersion>,
 }
@@ -96,12 +95,6 @@ pub(crate) struct Trend {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
-pub(crate) struct PeriodPurchases {
-    pub period: Period,
-    pub purchases: usize,
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize)]
 pub(crate) struct PriceHistory {
     pub sku: String,
     pub period: Period,
@@ -112,8 +105,8 @@ pub(crate) struct PriceHistory {
     pub trend: Option<Trend>,
     /// The purchases in the period, oldest first.
     pub points: Vec<Purchase>,
-    /// How many purchases each period has, so a reader offers only those that show something.
-    pub periods: Vec<PeriodPurchases>,
+    /// The periods with enough purchases for a trend.
+    pub periods: Vec<Period>,
     /// Every supplier the article was bought from, whichever one is asked for.
     pub suppliers: Vec<Supplier>,
     /// Currencies of further purchases in the period, which are not compared.
@@ -221,13 +214,12 @@ pub(crate) fn price_history(
     let (mut points, others): (Vec<Purchase>, Vec<Purchase>) = purchases
         .into_iter()
         .partition(|purchase| Some(purchase.unit_price.currency) == currency);
-    let mut periods = Vec::with_capacity(Period::ALL.len());
+    let mut periods = Vec::new();
     for period in Period::ALL {
         let from = period.from(today)?;
-        periods.push(PeriodPurchases {
-            period,
-            purchases: points.iter().filter(|p| p.issued_on >= from).count(),
-        });
+        if points.iter().filter(|p| p.issued_on >= from).count() >= MIN_PURCHASES {
+            periods.push(period);
+        }
     }
     points.retain(|purchase| purchase.issued_on >= from);
     points.reverse();
@@ -278,7 +270,6 @@ mod tests {
             purchase_order_id: Uuid::from_u128(1),
             purchase_order_number: "PO-00000042".into(),
             supplier: supplier(from, &format!("SUP-{from}")),
-            quantity: Pieces(5),
             unit_price: agreed(amount, "EUR", "1"),
             article_version: None,
         }
@@ -376,8 +367,7 @@ mod tests {
         assert_eq!(half_year.from, "2026-06-22");
         let days: Vec<_> = half_year.points.iter().map(|p| p.issued_on).collect();
         assert_eq!(days, [date(2026, 6, 22), date(2026, 12, 15)]);
-        let counts: Vec<_> = half_year.periods.iter().map(|p| p.purchases).collect();
-        assert_eq!(counts, [1, 1, 1, 2, 3]);
+        assert_eq!(half_year.periods, [Period::HalfYear, Period::Year]);
         assert_eq!(history(purchases.clone(), Period::Week).trend, None);
         let old = history(purchases[1..].to_vec(), Period::Week);
         assert_eq!(old.current.unwrap().issued_on, date(2026, 6, 22));

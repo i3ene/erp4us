@@ -7,7 +7,6 @@
     "issued_at": "2026-12-14T09:12:00Z",
     "purchase_order_id": "6b0d3b8e-6a54-4c2a-9a9e-5d3f0c1a2c03", "purchase_order_number": "PO-00000057",
     "supplier": {"id": "6b0d3b8e-6a54-4c2a-9a9e-5d3f0c1a2b01", "code": "SUP-PLATES", "name": "Synthetic Plate Works"},
-    "quantity": {"value": "200", "unit": "EA"},
     "unit_price": {"amount": "4.6", "currency": "EUR", "per": {"value": "1", "unit": "EA"}},
     "article_version": {"article_id": "6b0d3b8e-6a54-4c2a-9a9e-5d3f0c1a2d01", "version_id": "6b0d3b8e-6a54-4c2a-9a9e-5d3f0c1a2d03", "label": "v1.1"}
   },
@@ -23,7 +22,6 @@
       "issued_at": "2026-07-06T07:30:00Z",
       "purchase_order_id": "6b0d3b8e-6a54-4c2a-9a9e-5d3f0c1a2c01", "purchase_order_number": "PO-00000031",
       "supplier": {"id": "6b0d3b8e-6a54-4c2a-9a9e-5d3f0c1a2b01", "code": "SUP-PLATES", "name": "Synthetic Plate Works"},
-      "quantity": {"value": "100", "unit": "EA"},
       "unit_price": {"amount": "5", "currency": "EUR", "per": {"value": "1", "unit": "EA"}},
       "article_version": null
     },
@@ -31,7 +29,6 @@
       "issued_at": "2026-10-02T13:05:00Z",
       "purchase_order_id": "6b0d3b8e-6a54-4c2a-9a9e-5d3f0c1a2c02", "purchase_order_number": "PO-00000044",
       "supplier": {"id": "6b0d3b8e-6a54-4c2a-9a9e-5d3f0c1a2b02", "code": "SUP-STEEL", "name": "Synthetic Steel Trade"},
-      "quantity": {"value": "40", "unit": "EA"},
       "unit_price": {"amount": "5.25", "currency": "EUR", "per": {"value": "1", "unit": "EA"}},
       "article_version": {"article_id": "6b0d3b8e-6a54-4c2a-9a9e-5d3f0c1a2d01", "version_id": "6b0d3b8e-6a54-4c2a-9a9e-5d3f0c1a2d02", "label": "v1.0"}
     },
@@ -39,18 +36,11 @@
       "issued_at": "2026-12-14T09:12:00Z",
       "purchase_order_id": "6b0d3b8e-6a54-4c2a-9a9e-5d3f0c1a2c03", "purchase_order_number": "PO-00000057",
       "supplier": {"id": "6b0d3b8e-6a54-4c2a-9a9e-5d3f0c1a2b01", "code": "SUP-PLATES", "name": "Synthetic Plate Works"},
-      "quantity": {"value": "200", "unit": "EA"},
       "unit_price": {"amount": "4.6", "currency": "EUR", "per": {"value": "1", "unit": "EA"}},
       "article_version": {"article_id": "6b0d3b8e-6a54-4c2a-9a9e-5d3f0c1a2d01", "version_id": "6b0d3b8e-6a54-4c2a-9a9e-5d3f0c1a2d03", "label": "v1.1"}
     }
   ],
-  "periods": [
-    {"period": "1w", "purchases": 0},
-    {"period": "1m", "purchases": 1},
-    {"period": "3m", "purchases": 2},
-    {"period": "6m", "purchases": 3},
-    {"period": "1y", "purchases": 3}
-  ],
+  "periods": ["3m", "6m", "1y"],
   "suppliers": [
     {"id": "6b0d3b8e-6a54-4c2a-9a9e-5d3f0c1a2b01", "code": "SUP-PLATES", "name": "Synthetic Plate Works"},
     {"id": "6b0d3b8e-6a54-4c2a-9a9e-5d3f0c1a2b02", "code": "SUP-STEEL", "name": "Synthetic Steel Trade"}

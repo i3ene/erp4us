@@ -33,7 +33,6 @@ impl Record {
                     purchase_order_id: self.purchase_order_id,
                     purchase_order_number: issued.number.clone(),
                     supplier: self.supplier.clone(),
-                    quantity: line.quantity,
                     unit_price: per_piece(&line.unit_price).map_err(|_| Failure::Unavailable)?,
                     article_version: line.article_version.clone(),
                 })

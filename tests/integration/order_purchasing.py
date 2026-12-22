@@ -431,7 +431,7 @@ def price_history(sku, spares, first):
     assert history["current"]["article_version"]["label"] == "v1.1", history
     assert history["trend"] == {"level": "low", "deviation_percent": "-11.1", "low": price("10"),
                                 "median": price("11.25"), "high": price("12.5")}, history
-    assert {row["purchases"] for row in history["periods"]} == {2} and not history["truncated"], history
+    assert history["periods"] == ["1w", "1m", "3m", "6m", "1y"] and not history["truncated"], history
     assert [row["id"] for row in history["suppliers"]] == [spares["id"]] and history["other_currencies"] == []
     assert call(path + f"&supplier_id={uuid4()}")[2]["current"] is None
 
