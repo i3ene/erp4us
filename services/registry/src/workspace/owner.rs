@@ -2,7 +2,7 @@ use super::{
     intent::{Intent, PartnerRole},
     quote::Handoff,
 };
-use axum::http::{HeaderValue, StatusCode, header};
+use axum::http::{HeaderValue, Method, StatusCode, header};
 use http_body_util::{BodyExt, Full, Limited};
 use hyper::{Request, body::Bytes, client::conn::http1};
 use hyper_util::rt::TokioIo;
@@ -327,6 +327,7 @@ impl Owners {
     pub(super) async fn send(
         &self,
         owner: Owner,
+        method: Method,
         path: &str,
         body: &Value,
         scope: Scope,
@@ -334,7 +335,10 @@ impl Owners {
     ) -> Result<Delivered, StatusCode> {
         let target = self.address(owner).ok_or(UNAVAILABLE)?;
         let body = serde_json::to_vec(body).map_err(|_| UNAVAILABLE)?;
-        let request = Request::post(path).header(header::CONTENT_TYPE, "application/json");
+        let request = Request::builder()
+            .method(method)
+            .uri(path)
+            .header(header::CONTENT_TYPE, "application/json");
         let request = scoped(target, request, body.into(), scope, bearer)?;
         let (status, body) = timeout(OWNER_TIMEOUT, deliver(target, request))
             .await

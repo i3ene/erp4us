@@ -4,7 +4,9 @@
 //! tools as an answer. The result is the exact owner request a confirmation will send and a
 //! summary of what it does; nothing is written to an owner here.
 use super::{
-    amount, assembly, delivery, mail,
+    amount, assembly,
+    company::{self, Address},
+    delivery, mail,
     process::{Language, Run, chosen, de_date, part, quantity, text},
     register::{self, Attached, Like, Role},
     stock,
@@ -66,11 +68,13 @@ pub(in crate::workspace) enum Kind {
     PartnerRegistration,
     /// Add a tag to Articles or partners the person named.
     RecordTagging,
+    /// Change the address of the company's own letterhead.
+    CompanyProfile,
 }
 
 impl Kind {
     pub(in crate::workspace) fn method(self) -> axum::http::Method {
-        if self == Self::SetUserRoles {
+        if matches!(self, Self::SetUserRoles | Self::CompanyProfile) {
             axum::http::Method::PUT
         } else {
             axum::http::Method::POST
@@ -112,6 +116,7 @@ impl Kind {
             Self::ArticleRegistration => Catalog::ArticleRegistration,
             Self::PartnerRegistration => Catalog::PartnerRegistration,
             Self::RecordTagging => Catalog::RecordTagging,
+            Self::CompanyProfile => Catalog::CompanyProfile,
         }
     }
 
@@ -132,7 +137,8 @@ impl Kind {
             Self::MasterDataImport
             | Self::ArticleRegistration
             | Self::PartnerRegistration
-            | Self::RecordTagging => Owner::MasterData,
+            | Self::RecordTagging
+            | Self::CompanyProfile => Owner::MasterData,
             Self::QuotationMail | Self::InvoiceMail | Self::PurchaseOrderMail => Owner::Documents,
             Self::AddUser | Self::SetUserRoles => Owner::Registry,
             Self::AssemblyOrder | Self::AssemblyCompletion => Owner::Manufacturing,
@@ -155,7 +161,8 @@ impl Kind {
             Self::MasterDataImport
             | Self::ArticleRegistration
             | Self::PartnerRegistration
-            | Self::RecordTagging => &[Owner::MasterData],
+            | Self::RecordTagging
+            | Self::CompanyProfile => &[Owner::MasterData],
             Self::StockCorrection => &[Owner::MasterData, Owner::Inventory],
             Self::StockImport => &[Owner::Inventory],
             Self::OrderRemainderCancellation => &[Owner::Sales],
@@ -198,7 +205,8 @@ impl Kind {
             | Self::AssemblyCompletion
             | Self::ArticleRegistration
             | Self::PartnerRegistration
-            | Self::RecordTagging => "",
+            | Self::RecordTagging
+            | Self::CompanyProfile => "",
         }
     }
 
@@ -242,7 +250,8 @@ impl Kind {
             | Self::AssemblyCompletion
             | Self::ArticleRegistration
             | Self::PartnerRegistration
-            | Self::RecordTagging => "",
+            | Self::RecordTagging
+            | Self::CompanyProfile => "",
         }
     }
 
@@ -290,6 +299,10 @@ impl Kind {
                 "Kunden oder Lieferanten anlegen",
             ),
             Self::RecordTagging => ("tag records", "Datensätze taggen"),
+            Self::CompanyProfile => (
+                "edit the company profile",
+                "Änderungen am Firmenprofil machen",
+            ),
         }
     }
 }
@@ -405,6 +418,8 @@ pub(super) enum Command {
         subject: Subject,
         tag: String,
     },
+    /// "Our address changed to Beispielweg 5, 70173 Stuttgart".
+    CompanyAddress(Address),
 }
 
 impl Command {
@@ -431,6 +446,7 @@ impl Command {
             Self::Partner { .. } => Kind::PartnerRegistration,
             Self::Like(_) | Self::Inquiry(_) => Kind::SalesQuotation,
             Self::Tagging { .. } => Kind::RecordTagging,
+            Self::CompanyAddress(_) => Kind::CompanyProfile,
         }
     }
 }
@@ -1021,6 +1037,7 @@ pub(in crate::workspace) fn recognize(text: &str) -> Option<Recognized> {
         .or_else(|| {
             register::recognize(&original, &lower)
                 .or_else(|| tagging::recognize(&original, &lower))
+                .or_else(|| company::recognize(&original, &lower))
                 .map(|(command, language)| Recognized { command, language })
         })
         .or_else(|| quotation(&original, &lower))
@@ -1196,7 +1213,8 @@ pub(super) fn validate(
         | Kind::AssemblyCompletion
         | Kind::ArticleRegistration
         | Kind::PartnerRegistration
-        | Kind::RecordTagging => {
+        | Kind::RecordTagging
+        | Kind::CompanyProfile => {
             return Err(InvalidArguments);
         }
     })
@@ -1279,6 +1297,7 @@ pub(super) async fn prepare(command: Command, run: &mut Run<'_>) -> Result<(), S
         Command::Like(like) => register::prepare_like(run, like).await,
         Command::Inquiry(attached) => register::prepare_inquiry(run, &attached).await,
         Command::Tagging { role, subject, tag } => tagging::prepare(run, role, subject, tag).await,
+        Command::CompanyAddress(address) => company::prepare(run, address).await,
     }
 }
 

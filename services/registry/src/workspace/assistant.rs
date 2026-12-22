@@ -9,6 +9,7 @@
 mod actions;
 mod amount;
 mod assembly;
+mod company;
 pub(super) mod confirmation;
 mod conversation;
 mod delivery;
