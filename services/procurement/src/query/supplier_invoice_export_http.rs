@@ -9,7 +9,7 @@ use crate::{
     Scope,
     supplier_invoices::{
         cents,
-        einvoice::DocumentKind,
+        einvoice::{DocumentKind, Invoice},
         exports::{Exported, Exports, Overlap, Run, Saved},
         money_text,
         store::{Record, Status, Store},
@@ -554,14 +554,13 @@ fn batch_date(date: &str) -> Result<BatchDate, StatusCode> {
 }
 
 /// One row per VAT breakdown with its gross amount; one zero-rated row without a breakdown.
-fn document(record: &Record) -> Result<Document, StatusCode> {
-    let invoice = &record.invoice;
+/// Some suppliers write the amounts of a credit note as negative ones: it is a credit either way.
+fn document(invoice: &Invoice) -> Result<Document, StatusCode> {
     let unavailable = StatusCode::SERVICE_UNAVAILABLE;
-    let gross_by_rate = if invoice.vat.is_empty() {
-        vec![(
-            "0".to_owned(),
-            cents(&invoice.totals.gross).ok_or(unavailable)?.abs(),
-        )]
+    let credit_note = invoice.kind == DocumentKind::CreditNote;
+    let total = cents(&invoice.totals.gross).ok_or(unavailable)?;
+    let mut gross_by_rate = if invoice.vat.is_empty() {
+        vec![("0".to_owned(), total)]
     } else {
         invoice
             .vat
@@ -576,14 +575,19 @@ fn document(record: &Record) -> Result<Document, StatusCode> {
                     .ok_or(unavailable)?;
                 Ok((rate, gross))
             })
-            .collect::<Result<_, StatusCode>>()?
+            .collect::<Result<Vec<_>, StatusCode>>()?
     };
+    if credit_note && total < 0 {
+        for (_, gross) in &mut gross_by_rate {
+            *gross = -*gross;
+        }
+    }
     Ok(Document {
         number: invoice.number.clone(),
         date: batch_date(&invoice.issue_date)?,
         due: invoice.due_date.as_deref().map(batch_date).transpose()?,
         partner: invoice.seller.name.clone(),
-        credit_note: invoice.kind == DocumentKind::CreditNote,
+        credit_note,
         gross_by_rate,
     })
 }
@@ -606,7 +610,7 @@ fn render(run: &Run, records: &[Record]) -> Result<(String, Vec<u8>), StatusCode
     };
     let documents = records
         .iter()
-        .map(document)
+        .map(|record| document(&record.invoice))
         .collect::<Result<Vec<_>, _>>()?;
     Ok((batch.file_name(LABEL), batch.render(&documents)))
 }
@@ -701,5 +705,35 @@ mod tests {
         assert_eq!(overdue_days(Some("2026-12-08"), today), 10);
         assert_eq!(overdue_days(Some("2026-12-20"), today), 0);
         assert_eq!(overdue_days(None, today), 0);
+    }
+
+    #[test]
+    fn a_credit_note_is_a_credit_whichever_sign_its_amounts_have() {
+        let xml = crate::supplier_invoices::einvoice::tests::cii_invoice(
+            "R-1",
+            &[("NM-SENSOR", "10", "10.00")],
+        );
+        let mut invoice = crate::supplier_invoices::einvoice::parse(xml.as_bytes()).unwrap();
+        let exported = |invoice: &Invoice| {
+            let document = document(invoice).unwrap();
+            (document.credit_note, document.gross_by_rate)
+        };
+        let row = |rate: &str, cents: i128| vec![(rate.to_owned(), cents)];
+        assert_eq!(exported(&invoice), (false, row("19", 11900)));
+        invoice.kind = DocumentKind::CreditNote;
+        assert_eq!(exported(&invoice), (true, row("19", 11900)));
+
+        invoice.vat[0].basis = "-100".parse().unwrap();
+        invoice.vat[0].amount = "-19".parse().unwrap();
+        invoice.totals.gross = "-119".parse().unwrap();
+        assert_eq!(exported(&invoice), (true, row("19", 11900)));
+        invoice.kind = DocumentKind::Invoice;
+        assert_eq!(exported(&invoice), (false, row("19", -11900)));
+
+        // Without a VAT breakdown the sign counts the same.
+        invoice.vat.clear();
+        assert_eq!(exported(&invoice), (false, row("0", -11900)));
+        invoice.kind = DocumentKind::CreditNote;
+        assert_eq!(exported(&invoice), (true, row("0", 11900)));
     }
 }
