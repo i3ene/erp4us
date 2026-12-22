@@ -3312,7 +3312,25 @@ components:
           description: new, changed and unchanged in the dry run; created, updated, unchanged and error after apply.
         changes:
           type: array
-          items: { enum: [roles, address, name, contact, payment_days, currency, language, kind, sales_price, purchase_price, preferred_supplier] }
+          description: 'The changed fields; `<field>: cleared` for a value the row clears.'
+          items:
+            enum:
+              - roles
+              - address
+              - name
+              - contact
+              - payment_days
+              - currency
+              - language
+              - kind
+              - sales_price
+              - 'sales_price: cleared'
+              - purchase_price
+              - 'purchase_price: cleared'
+              - preferred_supplier
+              - 'preferred_supplier: cleared'
+              - minimum_stock
+              - 'minimum_stock: cleared'
         errors:
           type: array
           items: { type: string }
