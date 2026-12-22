@@ -1,9 +1,10 @@
 //! The company's own letterhead, as a proposal a person confirms: "Our address changed to
-//! Beispielweg 5, 70173 Stuttgart". Only the address changes; the rest of the company profile
-//! is sent as Master Data returned it.
+//! Beispielweg 5, 70173 Stuttgart", or "Use this logo" with a picture. Only that changes; the
+//! rest of the company profile is sent as Master Data returned it.
 use super::{
     actions::{Command, Kind, Prepared},
     process::{Language, Run, text},
+    register::Attached,
 };
 use crate::workspace::owner::Owner;
 use axum::http::StatusCode;
@@ -18,6 +19,15 @@ const FORMS: &[(&str, Language)] = &[
     ("unsere adresse ist jetzt ", Language::German),
     ("unsere adresse hat sich geändert: ", Language::German),
     ("ändere unsere adresse auf ", Language::German),
+];
+
+const LOGO_FORMS: &[(&str, Language)] = &[
+    ("use this logo", Language::English),
+    ("use this as our logo", Language::English),
+    ("this is our new logo", Language::English),
+    ("nimm dieses logo", Language::German),
+    ("verwende dieses logo", Language::German),
+    ("das ist unser neues logo", Language::German),
 ];
 
 /// An address as written on one line: "Beispielweg 5, 70173 Stuttgart". The country stays.
@@ -47,21 +57,40 @@ impl Address {
 }
 
 pub(super) fn recognize(original: &str, lower: &str) -> Option<(Command, Language)> {
+    if let Some(language) = asks_for_logo(lower) {
+        return Some((Command::CompanyLogo(None), language));
+    }
     let (form, language) = FORMS.iter().find(|(form, _)| lower.starts_with(form))?;
     let address = Address::parse(original.get(form.len()..)?)?;
     Some((Command::CompanyAddress(address), *language))
 }
 
-pub(super) async fn prepare(run: &mut Run<'_>, address: Address) -> Result<(), StatusCode> {
-    let Some(profile) = run
+/// "Use this logo", about the picture attached to the question.
+pub(super) fn asks_for_logo(question: &str) -> Option<Language> {
+    let question = question.trim().trim_end_matches(['.', '!']).to_lowercase();
+    LOGO_FORMS
+        .iter()
+        .find(|(form, _)| question == *form)
+        .map(|(_, language)| *language)
+}
+
+/// The company profile, or None with what to do first when there is none.
+async fn profile(run: &mut Run<'_>) -> Result<Option<Value>, StatusCode> {
+    let profile = run
         .owners
         .get(Owner::MasterData, PROFILE, run.scope, run.bearer)
-        .await?
-    else {
+        .await?;
+    if profile.is_none() {
         run.say(
             "There is no company profile yet; set it up with the company's name first.".to_owned(),
             "Es gibt noch kein Firmenprofil; leg es zuerst mit dem Namen der Firma an.".to_owned(),
         );
+    }
+    Ok(profile)
+}
+
+pub(super) async fn prepare(run: &mut Run<'_>, address: Address) -> Result<(), StatusCode> {
+    let Some(profile) = profile(run).await? else {
         return Ok(());
     };
     let previous = &profile["address"];
@@ -93,15 +122,51 @@ pub(super) async fn prepare(run: &mut Run<'_>, address: Address) -> Result<(), S
     run.prepared = Some(Prepared {
         kind: Kind::CompanyProfile,
         path: PROFILE.to_owned(),
-        body: with_address(profile, address).ok_or(StatusCode::SERVICE_UNAVAILABLE)?,
+        body: with(profile, "address", address).ok_or(StatusCode::SERVICE_UNAVAILABLE)?,
         summary: String::new(),
         details,
     });
     Ok(())
 }
 
-/// The whole profile as Master Data takes it back, with another address.
-fn with_address(profile: Value, address: Value) -> Option<Value> {
+pub(super) async fn prepare_logo(
+    run: &mut Run<'_>,
+    attached: Option<Attached>,
+) -> Result<(), StatusCode> {
+    let Some((attached, version)) =
+        attached.and_then(|attached| attached.picture.map(|version| (attached, version)))
+    else {
+        run.say(
+            "Attach the logo as a PNG, JPEG or SVG file and ask again.".to_owned(),
+            "Häng das Logo als PNG-, JPEG- oder SVG-Datei an und frag noch einmal.".to_owned(),
+        );
+        return Ok(());
+    };
+    let Some(profile) = profile(run).await? else {
+        return Ok(());
+    };
+    let file = &attached.file_name;
+    run.say(
+        format!("Use {file} as the company logo."),
+        format!("{file} als Firmenlogo verwenden."),
+    );
+    run.say(
+        "New documents show the new logo; the rest of the company profile stays.".to_owned(),
+        "Neue Belege zeigen das neue Logo; der Rest des Firmenprofils bleibt.".to_owned(),
+    );
+    let logo = json!({"document_id": attached.source["id"], "version": version});
+    run.prepared = Some(Prepared {
+        kind: Kind::CompanyProfile,
+        path: PROFILE.to_owned(),
+        body: with(profile, "logo", logo.clone()).ok_or(StatusCode::SERVICE_UNAVAILABLE)?,
+        summary: String::new(),
+        details: json!({"logo": logo, "source": attached.source}),
+    });
+    Ok(())
+}
+
+/// The whole profile as Master Data takes it back, with one field changed.
+fn with(profile: Value, field: &str, value: Value) -> Option<Value> {
     let Value::Object(mut body) = profile else {
         return None;
     };
@@ -110,16 +175,23 @@ fn with_address(profile: Value, address: Value) -> Option<Value> {
     }
     let revision = body.remove("revision")?;
     body.insert("expected_revision".into(), revision);
-    body.insert("address".into(), address);
     if let Some(logo) = body.get_mut("logo").filter(|logo| logo.is_object()) {
         *logo = json!({"document_id": logo["document_id"], "version": logo["version"]});
     }
+    body.insert(field.into(), value);
     Some(Value::Object(body))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn recognizes_a_logo_only_as_a_whole_sentence() {
+        assert_eq!(asks_for_logo("Use this logo."), Some(Language::English));
+        assert_eq!(asks_for_logo(" Nimm dieses Logo! "), Some(Language::German));
+        assert_eq!(asks_for_logo("Use this logo for the customer"), None);
+    }
 
     #[test]
     fn recognizes_a_whole_new_address_and_nothing_less() {

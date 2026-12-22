@@ -134,7 +134,8 @@ paths:
                   format: uuid
                   description: Assistant only. An uploaded document (datasheet, quotation) whose text becomes a
                     proposed Article, a customer or supplier when the text asks for one, or a purchase order for
-                    stock with the supplier's offered lines when it asks to order. Read with the caller's
+                    stock with the supplier's offered lines when it asks to order; "Use this logo" proposes a
+                    picture as the company logo. Read with the caller's
                     rights (GET /v1/documents/{id}/text).
                 request_id:
                   type: string
@@ -2812,7 +2813,8 @@ components:
             offer states it); one from an offer names its file as source, which confirming links to the order.
             record_tagging names the tag, whether it is new to the vocabulary (new_tag), the resource (article
             or partner) and the records found (id, code, name). company_profile names the new address and
-            the previous_address; the rest of the profile is sent back unchanged.
+            the previous_address, or the new logo (document_id, version), whose file is its source and which
+            confirming links to the company profile; the rest of the profile is sent back unchanged.
         request:
           type: object
           additionalProperties: false
