@@ -223,6 +223,20 @@ fn count(quantity: &Value) -> String {
     }
 }
 
+/// A total of the invoice. What a credit note gives back is negative, as in the open items, so
+/// the column adds up.
+fn owed(item: &Value, total: &str) -> Cell {
+    let invoice = &item["invoice"];
+    let Some(amount) = invoice["totals"][total].as_str() else {
+        return Cell::Empty;
+    };
+    Cell::Money(if invoice["kind"] == "credit_note" {
+        format!("-{}", amount.trim_start_matches('-'))
+    } else {
+        amount.to_owned()
+    })
+}
+
 const INVOICES: &[Column] = &[
     key(
         "number",
@@ -260,12 +274,17 @@ const INVOICES: &[Column] = &[
     ),
     column("issued", "Date", "Datum", Show::Date("/invoice/issue_date")),
     column("due", "Due", "Fällig am", Show::Date("/invoice/due_date")),
-    column("gross", "Net", "Netto", Show::Amount("/invoice/totals/net")),
+    column(
+        "gross",
+        "Net",
+        "Netto",
+        Show::Of(|item, _| owed(item, "net")),
+    ),
     column(
         "gross",
         "Total",
         "Rechnungsbetrag",
-        Show::Amount("/invoice/totals/gross"),
+        Show::Of(|item, _| owed(item, "gross")),
     ),
     column(
         "gross",
@@ -280,6 +299,34 @@ const INVOICES: &[Column] = &[
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn a_credit_note_lowers_the_sum_of_the_invoices() {
+        let columns: Vec<&Column> = INVOICES.iter().collect();
+        let gross = |kind: &str| {
+            let item = json!({"invoice": {"kind": kind, "totals": {"net": "100", "gross": "119"}}});
+            let table = nabs_table_export::table(
+                label("Supplier invoices", "Eingangsrechnungen"),
+                &columns,
+                &[item],
+                Language::En,
+            );
+            let at = |name| {
+                table
+                    .header
+                    .iter()
+                    .position(|heading| heading == name)
+                    .unwrap()
+            };
+            [
+                table.rows[0][at("Net")].clone(),
+                table.rows[0][at("Total")].clone(),
+            ]
+        };
+        let money = |text: &str| Cell::Money(text.to_owned());
+        assert_eq!(gross("invoice"), [money("100"), money("119")]);
+        assert_eq!(gross("credit_note"), [money("-100"), money("-119")]);
+    }
 
     #[test]
     fn only_missing_parts_are_listed_with_their_supplier() {

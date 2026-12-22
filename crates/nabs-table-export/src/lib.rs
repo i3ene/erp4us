@@ -34,8 +34,6 @@ pub enum Show {
     Number(&'static str),
     /// `{"amount", "currency"}`: the amount. Give the currency a column of its own.
     Money(&'static str),
-    /// An amount of money as a bare number.
-    Amount(&'static str),
     /// A day, or the UTC day of a timestamp.
     Date(&'static str),
     /// A code with its words.
@@ -295,7 +293,6 @@ impl Show {
             Self::Text(pointer) => of(Cell::text, at(pointer)),
             Self::Number(pointer) => of(Cell::Number, at(pointer)),
             Self::Money(pointer) => of(Cell::Money, at(&format!("{pointer}/amount"))),
-            Self::Amount(pointer) => of(Cell::Money, at(pointer)),
             Self::Date(pointer) => of(
                 Cell::Date,
                 at(pointer).map(|value| value.chars().take(10).collect()),
