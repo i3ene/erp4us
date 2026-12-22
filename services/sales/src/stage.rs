@@ -127,6 +127,8 @@ pub(crate) struct Assembly {
     purchase: Option<RecordRef>,
     /// `confirmed` by the supplier or `expected`.
     date_basis: Option<String>,
+    /// That day once it has passed: the part is late and nobody knows when it comes.
+    was_due: Option<String>,
 }
 
 pub(crate) struct Purchase {
@@ -287,6 +289,7 @@ fn next_step(card: &RecordStage, supply: Option<&Supply>) -> Option<NextStep> {
         let supply_date = param(found, "supply_date").unwrap_or_default();
         let due = param(found, "due_date").unwrap_or_default();
         let supplier = supplier_of(&found.record);
+        let was_due = param(found, "was_due");
         let next = match found.title.key.as_str() {
             "sales-order.reason.supply-after-due" => step(
                 "sales-order.next.expedite-purchase-order",
@@ -301,7 +304,8 @@ fn next_step(card: &RecordStage, supply: Option<&Supply>) -> Option<NextStep> {
                 ],
                 found.record.clone(),
             ),
-            "sales-order.reason.assembly-after-due" => {
+            // Nobody knows yet when an overdue part comes, so there is no date to propose.
+            "sales-order.reason.assembly-after-due" if was_due.is_none() => {
                 let ready = param(found, "ready_date").unwrap_or_default();
                 let part = param(found, "part").unwrap_or_default();
                 step(
@@ -319,16 +323,19 @@ fn next_step(card: &RecordStage, supply: Option<&Supply>) -> Option<NextStep> {
                     None,
                 )
             }
-            "sales-order.reason.purchase-overdue" => step(
-                "sales-order.next.chase-purchase-order",
-                format!("Ask {supplier} when {number} arrives; it was due on {supply_date}"),
-                &[
-                    ("purchase_order", &number),
-                    ("supplier", &supplier),
-                    ("supply_date", &supply_date),
-                ],
-                found.record.clone(),
-            ),
+            "sales-order.reason.purchase-overdue" | "sales-order.reason.assembly-after-due" => {
+                let since = was_due.unwrap_or(supply_date);
+                step(
+                    "sales-order.next.chase-purchase-order",
+                    format!("Ask {supplier} when {number} arrives; it was due on {since}"),
+                    &[
+                        ("purchase_order", &number),
+                        ("supplier", &supplier),
+                        ("supply_date", &since),
+                    ],
+                    found.record.clone(),
+                )
+            }
             "sales-order.reason.late" if card.stage == SHIPMENT => step(
                 "sales-order.next.ship-late",
                 format!("Ship the order now; its delivery date {due} has passed"),
@@ -541,19 +548,23 @@ fn stage_of(
                 .and_then(|purchase| purchase.number.clone())
                 .unwrap_or_default();
             let basis = built.date_basis.clone().unwrap_or_default();
+            let (arrives, name, date) = match &built.was_due {
+                Some(was_due) => ("has been overdue since", "was_due", was_due),
+                None => ("arrives on", "supply_date", &built.parts_date),
+            };
             let mut found = reason(
                 Health::AtRisk,
                 "sales-order.reason.assembly-after-due",
                 format!(
-                    "Assembly order {number} is ready on {} after the delivery date {due}: {} arrives on {} ({basis} on {order}), plus {} days of assembly",
-                    built.ready, built.part, built.parts_date, built.lead_time_days
+                    "Assembly order {number} is ready on {} after the delivery date {due}: {} {arrives} {date} ({basis} on {order}), plus {} days of assembly",
+                    built.ready, built.part, built.lead_time_days
                 ),
                 &[
                     ("assembly_order", &number),
                     ("ready_date", &built.ready),
                     ("due_date", due),
                     ("part", &built.part),
-                    ("supply_date", &built.parts_date),
+                    (name, date),
                     ("date_basis", &basis),
                     ("purchase_order", &order),
                     ("lead_time_days", &built.lead_time_days),
@@ -670,6 +681,7 @@ struct LatestPart {
     purchase_order_id: Option<Uuid>,
     purchase_order_number: Option<String>,
     date_basis: Option<String>,
+    was_due: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -740,6 +752,7 @@ async fn assemblies(order: Uuid, bearer: &HeaderValue, scope: OwnerScope) -> Vec
                     )
                 }),
                 date_basis: part.date_basis,
+                was_due: part.was_due,
             }
         })
         .collect()
@@ -1533,6 +1546,7 @@ mod tests {
             parts_date: "2027-01-04".into(),
             purchase: Some(purchase("2027-01-04", false).record),
             date_basis: Some("confirmed".into()),
+            was_due: None,
         }
     }
 
@@ -1576,6 +1590,26 @@ mod tests {
         };
         let card = derive(&order, &[], Some(&later), today()).unwrap();
         assert_eq!(card.reasons.len(), 1);
+
+        // An overdue part has no day it arrives on: the supplier is asked for one first.
+        let overdue = Supply {
+            assemblies: vec![Assembly {
+                was_due: Some("2026-12-20".into()),
+                ..assembly("2027-01-06")
+            }],
+            ..Supply::default()
+        };
+        let card = derive(&order, &[], Some(&overdue), today()).unwrap();
+        let title = &card.reasons[0].title;
+        assert_eq!(title.params["was_due"], "2026-12-20");
+        assert!(!title.params.contains_key("supply_date"));
+        assert_eq!(
+            title.text,
+            "Assembly order AO-00000012 is ready on 2027-01-06 after the delivery date 2027-01-05: SPR-2005 has been overdue since 2026-12-20 (confirmed on PO-00000007), plus 2 days of assembly"
+        );
+        let (key, params) = next(&card);
+        assert_eq!(key, "sales-order.next.chase-purchase-order");
+        assert_eq!(params["supply_date"], "2026-12-20");
 
         // Back in time, or the order moved to the ready date: nothing at risk.
         for (due, ready) in [("2027-01-05", "2027-01-05"), ("2027-01-06", "2027-01-06")] {
