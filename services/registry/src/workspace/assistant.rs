@@ -15,6 +15,7 @@ mod conversation;
 mod delivery;
 mod export;
 mod external;
+mod figures;
 pub(super) mod from_mail;
 mod import_rows;
 mod invoices;
@@ -24,6 +25,7 @@ mod mail;
 mod offer;
 mod partner;
 mod process;
+mod records;
 mod register;
 mod reply;
 mod stage;
@@ -69,6 +71,7 @@ pub(in crate::workspace) use external::{Readable, readable};
 pub(in crate::workspace) use local::Local;
 pub(in crate::workspace) use lookup::{
     answer as answer_lookup, examples as lookup_examples, recognize as recognize_lookup,
+    recognize_list,
 };
 pub(in crate::workspace) use process::{Language, answer as answer_exactly, recognize};
 pub(in crate::workspace) use register::{read_document, read_request};
@@ -141,6 +144,7 @@ pub(in crate::workspace) fn nothing_found(
         proposal: None,
         prepared: None,
         result: None,
+        customer_text: None,
         usage: Usage::default(),
     }
 }
@@ -198,10 +202,10 @@ fn default_session_tokens() -> u64 {
     524_288
 }
 fn default_concurrent() -> u32 {
-    2
+    8
 }
 fn default_per_minute() -> u16 {
-    30
+    120
 }
 fn default_output_tokens() -> u32 {
     1536
@@ -423,6 +427,9 @@ pub(super) struct Answer {
     /// The typed table the answer is about, from the owner tool that produced it.
     #[serde(skip_serializing_if = "Option::is_none")]
     result: Option<Table>,
+    /// A text to send to the customer, apart from what is said to the person asking.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    customer_text: Option<String>,
     usage: Usage,
 }
 
@@ -451,6 +458,9 @@ impl Answer {
     pub(in crate::workspace) fn present(mut self, language: Language) -> Self {
         let german = language == Language::German;
         if let Some(table) = &mut self.result {
+            if table.query.tool == stage::AT_RISK {
+                stage::present(&mut table.rows, german);
+            }
             table.present(german);
         }
         for step in &mut self.steps {
@@ -578,6 +588,11 @@ fn parse_reply(text: &str) -> Option<Reply> {
         .or_else(|| text.strip_prefix("```"))
         .and_then(|rest| rest.strip_suffix("```"))
         .map_or(text, str::trim);
+    // Some models say a sentence before or after the object, or think aloud first.
+    let text = match (text.find('{'), text.rfind('}')) {
+        (Some(start), Some(end)) if start < end => &text[start..=end],
+        _ => text,
+    };
     // Maps of arbitrary arguments otherwise silently accept duplicate keys.
     if !text.starts_with('{') || !reply::unique(text) {
         return None;
@@ -619,7 +634,9 @@ fn system_prompt(offered: &[Tool], typed: &[Offered], commands: &[Kind], brief: 
     prompt.push_str(
         "- Final only after a result. Cite its step numbers. Copy names, IDs and numbers exactly; report no_match or no_evidence honestly.\n\
          - One read per reply: action call_tool, name only in tool. Omit unused filters. Use listed arguments, counts as integers, search terms and IDs from question or results only.\n\
-         - Answer in the question's language in up to three sentences.\n\
+         - Answer in the question's language: first the decision or the number, then why and what to do next, in up to four short sentences. Several records: one line each. Dates as the reader writes them.\n\
+         - Asked for a text to someone, read the record first and put the finished text into answer.\n\
+         - If part of the question cannot be known from the tools, answer the rest and say what is missing. Reply unsupported only when no tool helps at all.\n\
          Tools:\n",
     );
     for tool in offered {
@@ -747,6 +764,7 @@ fn partial(
         proposal: None,
         prepared: None,
         result: Some(table),
+        customer_text: None,
         usage,
     })
 }
@@ -762,25 +780,6 @@ fn tokens(text: &str) -> impl Iterator<Item = String> + '_ {
     text.split(|c: char| c.is_whitespace() || SEPARATORS.contains(c))
         .map(|token| token.trim_end_matches('.').to_lowercase())
         .filter(|token| !token.is_empty())
-}
-
-/// A question supplies criteria, not evidence for a factual claim. Only the
-/// cited owner results can support an identifier or figure in the answer.
-fn grounded(answer: &str, evidence: &[u8], steps: &[Step]) -> bool {
-    let mut known = std::collections::HashSet::new();
-    for step in steps.iter().filter(|step| evidence.contains(&step.step)) {
-        known.extend(tokens(&step.data.to_string()));
-        if !step.data_truncated && step.data.get("truncated") != Some(&Value::Bool(true)) {
-            for key in ["matches", "items", "rows"] {
-                if let Some(list) = step.data[key].as_array() {
-                    known.insert(list.len().to_string());
-                }
-            }
-        }
-    }
-    tokens(answer)
-        .filter(|token| token.chars().any(|c| c.is_ascii_digit()))
-        .all(|token| known.contains(&token))
 }
 
 /// Whether a model answer speaks about picking up or what is ready to ship: only Inventory's
@@ -934,7 +933,7 @@ impl<P: ModelProvider> Assistant<P> {
         let _slot = admission
             .slots
             .try_acquire()
-            .map_err(|_| Stop::Clarify(Clarification::ModelBudget))?;
+            .map_err(|_| Stop::Clarify(Clarification::ModelBusy))?;
         let deadline = Instant::now() + Duration::from_millis(admission.limits.deadline_ms);
         // A model with a small context still gets every tool, described briefly, with room
         // left for the question and its results.
@@ -944,6 +943,7 @@ impl<P: ModelProvider> Assistant<P> {
         }
         let mut correction = None;
         let mut corrected = false;
+        let mut rechecked = false;
         let mut tables: Vec<(u8, Table)> = Vec::new();
         let mut steps: Vec<Step> = Vec::new();
         let mut seen = SeenIds::default();
@@ -980,6 +980,10 @@ impl<P: ModelProvider> Assistant<P> {
                         correction = Some(hint);
                         continue;
                     }
+                    // What was read already answers part of the question.
+                    if !tables.is_empty() {
+                        return partial(tables, steps, usage, request.language);
+                    }
                     return Err(Stop::Invalid(error.message(request.language)));
                 }
             };
@@ -990,9 +994,18 @@ impl<P: ModelProvider> Assistant<P> {
             }
             match checked {
                 reply::Checked::Unsupported => {
+                    if !tables.is_empty() {
+                        return partial(tables, steps, usage, request.language);
+                    }
                     return Err(Stop::Clarify(Clarification::Unsupported));
                 }
-                reply::Checked::Typed(typed, arguments) => {
+                reply::Checked::Typed(typed, mut arguments) => {
+                    if typed.spec.name == records::TOOL {
+                        arguments["language"] = match request.language {
+                            Language::German => "de".into(),
+                            Language::English => "en".into(),
+                        };
+                    }
                     let running = request
                         .progress
                         .start(usage.tool_calls + 1, Some(&typed.spec.name))
@@ -1091,9 +1104,38 @@ impl<P: ModelProvider> Assistant<P> {
                     answer.usage = usage;
                     return Ok(answer);
                 }
-                reply::Checked::Final(answer, evidence) => {
-                    let verified = grounded(&answer, &evidence, &steps)
-                        && (!speaks_of_pickup(&answer) || ready_read(&evidence, &steps));
+                reply::Checked::Final(answer, mut evidence) => {
+                    let missing = |cited: Option<&[u8]>| {
+                        figures::unsupported(&answer, request.question, cited, &steps)
+                    };
+                    let mut unsupported = missing(Some(&evidence));
+                    if !unsupported.is_empty() {
+                        // The model read it but cited another result.
+                        unsupported = missing(None);
+                        if unsupported.is_empty() {
+                            evidence = steps.iter().map(|step| step.step).collect();
+                        }
+                    }
+                    let pickup = speaks_of_pickup(&answer) && !ready_read(&evidence, &steps);
+                    let verified = unsupported.is_empty() && !pickup;
+                    if !verified
+                        && !rechecked
+                        && usage.model_calls < admission.limits.max_model_calls
+                    {
+                        rechecked = true;
+                        correction = Some(if pickup {
+                            "What can be picked up or shipped is only the ready quantity of \
+                             order_shipments. Read it first and cite it, or answer without it."
+                                .to_owned()
+                        } else {
+                            format!(
+                                "These figures are in no result: {}. Use only figures from the \
+                                 results, read what is missing, or say that it is not known.",
+                                unsupported.join(", ")
+                            )
+                        });
+                        continue;
+                    }
                     let result = tables
                         .into_iter()
                         .rev()
@@ -1118,6 +1160,7 @@ impl<P: ModelProvider> Assistant<P> {
                         proposal: None,
                         prepared: None,
                         result,
+                        customer_text: None,
                         usage,
                     });
                 }
@@ -1142,7 +1185,7 @@ impl<P: ModelProvider> Assistant<P> {
             .admission
             .slots
             .try_acquire()
-            .map_err(|_| Clarification::ModelBudget)?;
+            .map_err(|_| Clarification::ModelBusy)?;
         let progress = super::events::Progress::default();
         let request = Request {
             progress: &progress,
@@ -1288,7 +1331,7 @@ impl<P: ModelProvider> Assistant<P> {
             (*start, *calls) = (now, 0);
         }
         if *calls >= self.admission.limits.model_calls_per_minute {
-            return Err(Clarification::ModelBudget);
+            return Err(Clarification::ModelBusy);
         }
         *calls += 1;
         Ok(())

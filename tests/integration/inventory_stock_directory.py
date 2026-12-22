@@ -530,7 +530,9 @@ def assistant_stock_tool(port, everything):
     assert stocked["rows"] == [row for row in expected
                                if row["on_hand"]["value"] != "0" or row["available"]["value"] != "0"], stocked
     assert stocked["query"] == {"tool": "article_stock", "arguments": {"skus": skus, "in_stock": True}}
-    tool(port, "POST", "/v1/assistant/tools/article_stock", 422, {"skus": []})
+    # Without articles: everything in stock, a few of them, and how many there are.
+    rest = tool(port, "POST", "/v1/assistant/tools/article_stock", 200, {"limit": 1})
+    assert rest["rows"] == expected[:1] and rest["total"] > 1, rest
 
 
 def verify_restart(port, state):

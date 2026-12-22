@@ -55,7 +55,7 @@ const ALL: [&str; 4] = [
 ];
 // One call's reservation at the metered test price: every prompt here is longer than the
 // 1024 input tokens metered setups declare, so it reserves all of them, and 512 output tokens.
-const WORST: u64 = 1024 + 2 * 512;
+const WORST: u64 = 1536 + 2 * 512;
 
 fn metered_cost() -> Value {
     json!({"metered": {
@@ -142,7 +142,7 @@ impl Setup {
     fn metered(mut self, monthly: u64, ledger: &Path) -> Self {
         self.cost = metered_cost();
         self.monthly = monthly;
-        self.max_input_tokens = 1024;
+        self.max_input_tokens = 1536;
         self.ledger = Some(ledger.join("ledger.json"));
         self
     }
@@ -693,10 +693,6 @@ async fn malformed_model_output_is_rejected_without_guessing() {
             .to_owned(),
         r#"{"action":"call_tool","tool":"article_search","arguments":{"query":"motor"},"extra":1}"#
             .to_owned(),
-        format!(
-            "{} trailing",
-            action("article_search", &json!({"query": "motor"}))
-        ),
         // Final answers need a tool result first.
         finish("Motor 24V.", &[1]),
     ];
@@ -741,7 +737,7 @@ async fn correction_uses_the_original_request_budget_and_never_repeats_a_read() 
     for (limits, expected) in [
         (json!({"max_model_calls":1}), "model_invalid"),
         (json!({"max_request_tokens":4608}), "model_budget"),
-        (json!({"model_calls_per_minute":1}), "model_budget"),
+        (json!({"model_calls_per_minute":1}), "model_busy"),
     ] {
         let ((_, body), model, owner) = run(
             Setup::new().limits(limits),
@@ -837,6 +833,7 @@ async fn an_answer_with_a_figure_absent_from_the_evidence_is_withheld() {
         vec![
             tool("article_search", &json!({"query": "motor"})),
             done("Motor 24V has 9999 pieces in stock.", &[1]),
+            done("Motor 24V has 9999 pieces.", &[1]),
         ],
         default_owner().await,
     )
@@ -860,6 +857,7 @@ async fn a_pickup_without_the_ready_quantity_is_withheld() {
                 "NM2-AUT-00002 is in assembly; you may announce the pickup.",
                 &[1],
             ),
+            done("You may announce the pickup.", &[1]),
         ],
         default_owner().await,
     )
@@ -869,20 +867,30 @@ async fn a_pickup_without_the_ready_quantity_is_withheld() {
 }
 
 #[tokio::test]
-async fn figures_from_the_question_or_an_uncited_step_are_not_grounded() {
+async fn an_answer_is_corrected_once_and_an_uncited_step_is_added() {
     let owner = default_owner().await;
-    for answer in ["There are 250 motors.", "Motor 24V is at revision 3."] {
-        let model = scripted(vec![
+    for (answers, text) in [
+        // The question's own figure is no evidence; the second answer drops it.
+        (
+            vec!["There are 250 motors.", "I cannot confirm the number."],
+            "I cannot confirm the number.",
+        ),
+        (
+            vec!["Motor 24V is at revision 3."],
+            "Motor 24V is at revision 3.",
+        ),
+    ] {
+        let mut script = vec![
             tool("article_search", &json!({"query": "motor"})),
             tool("article_get", &json!({"article_id": ARTICLE_ID})),
-            done(answer, &[1]),
-        ])
-        .await;
+        ];
+        script.extend(answers.iter().map(|answer| done(answer, &[1])));
+        let model = scripted(script).await;
         let gateway = Gateway::start(&Setup::new(), Some(&model), &owner).await;
         let (_, body) = gateway.ask("Do we have 250 motors in this catalog?").await;
-        assert_eq!(body["steps"][1]["data"]["revision"], 3);
-        assert_eq!(body["grounding"], "withheld", "{answer}");
-        assert_eq!(body["answer"], Value::Null);
+        assert_eq!(body["grounding"], "verified", "{body}");
+        assert_eq!(body["answer"], text);
+        assert_eq!(model.count(), 2 + answers.len());
     }
 }
 
@@ -993,6 +1001,7 @@ async fn grounding_ignores_model_chosen_arguments_and_partial_token_matches() {
             vec![
                 tool("article_search", &json!({"query": query})),
                 done(answer, &[1]),
+                done(answer, &[1]),
             ],
             default_owner().await,
         )
@@ -1036,8 +1045,8 @@ async fn scope_and_actor_identifiers_in_owner_data_reach_neither_the_model_nor_t
 #[tokio::test]
 async fn a_prompt_the_adapter_would_reject_locally_consumes_no_budget() {
     let directory = temp();
-    let mut setup = Setup::new().metered(3136 + 340 * 5, &directory);
-    setup.max_input_tokens = 904;
+    let mut setup = Setup::new().metered(3708 + 340 * 5, &directory);
+    setup.max_input_tokens = 1420;
     let long = "m".repeat(200);
     let matches: Vec<_> = (0..10)
         .map(|index| {
@@ -1187,8 +1196,8 @@ async fn request_and_session_token_limits_are_enforced() {
     // A session may not exceed its token limit; another session is unaffected.
     let model = scripted(vec![unsupported(None), unsupported(None)]).await;
     let owner = default_owner().await;
-    // Unreported usage keeps each call's whole reservation: about 2000 tokens.
-    let setup = Setup::new().limits(json!({"session_token_limit": 3000}));
+    // Unreported usage keeps each call's whole reservation, which fits once.
+    let setup = Setup::new().limits(json!({"session_token_limit": 5000}));
     let gateway = Gateway::start(&setup, Some(&model), &owner).await;
     let session = |id: &str| json!({"text": QUESTION, "mode": "assistant_v1", "allow_model": true, "session_id": id});
     let one = Uuid::from_u128(5).to_string();
@@ -1216,7 +1225,7 @@ async fn the_per_minute_model_call_limit_is_enforced() {
         default_owner().await,
     )
     .await;
-    assert_eq!(reason(&body), "model_budget");
+    assert_eq!(reason(&body), "model_busy");
     assert_eq!(model.count(), 1);
 }
 
@@ -1328,6 +1337,7 @@ fn clarification_reasons_for_ai_outcomes_have_stable_names() {
         (Clarification::ModelUnavailable, "model_unavailable"),
         (Clarification::ModelTimedOut, "model_timed_out"),
         (Clarification::ModelBudget, "model_budget"),
+        (Clarification::ModelBusy, "model_busy"),
         (Clarification::ModelInvalid, "model_invalid"),
         (Clarification::AssistantLimit, "assistant_limit"),
     ] {

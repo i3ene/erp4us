@@ -286,7 +286,7 @@ paths:
               schema:
                 type: object
                 properties:
-                  reason: {type: string, description: 'For example model_disabled, model_unavailable, model_timed_out, model_budget or model_invalid.'}
+                  reason: {type: string, description: 'For example model_disabled, model_unavailable, model_timed_out, model_budget, model_busy or model_invalid.'}
                   subject: {type: string, maxLength: 80}
                   packages:
                     type: array
@@ -2732,6 +2732,9 @@ components:
         message:
           type: string
           description: Safe guidance when the assistant could not validate the requested read or its evidence.
+        customer_text:
+          type: string
+          description: A text to send to the customer, apart from what `answer` says to the person asking. Nothing is sent.
         proposal:
           $ref: '#/components/schemas/Proposal'
     Proposal:

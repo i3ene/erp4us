@@ -55,7 +55,7 @@ def owner_facts(path, query):
             "fulfillment": {"status": "not_shipped", "shipments": [], "lines": [
                 {"line_id": LINE_ID, "ordered": each(3), "shipped": each(0), "open": each(3)}]},
         }}], "next_after": None}
-    if path == f"/v1/sales/stage/order/{ORDER_ID}":
+    if path == f"/v1/sales/stage/sales-order/{ORDER_ID}":
         return 200, {"item": {
             "record": {"kind": "sales-order", "id": ORDER_ID, "number": "SO-00000042"},
             "stage": "procurement", "severity": "blocked", "next_step": None,
@@ -244,8 +244,8 @@ def verify_exact(port, seen):
         "Order SO-00000042 is confirmed and not shipped yet. "
         "The order file shows SO-00000042 blocked: 1 part is neither in stock nor ordered. "
         "Still waiting for stock: "
-        "NM-1000 A: 3 EA needed, 1 EA reserved, 2 EA waiting, 1 EA on order. "
-        "Not yet reserved or ordered: NM-1000 A 1 EA. "
+        "NM-1000 A: 2 pcs of 3 waiting, 1 pcs on order. "
+        "Not yet reserved or ordered: NM-1000 A 1 pcs. "
         "Next step: in order SO-00000042 under “What is missing”, order the missing parts, "
         "create the assembly or set the article's supplier. "
         "Open purchase orders: PO-00000007 from Synthetic Works "
@@ -269,13 +269,13 @@ def verify_exact(port, seen):
 
     answer = ask(port, "Which purchase orders are late?")
     assert answer["answer"] == ("1 purchase order is late: PO-00000007 from Synthetic Works, "
-                                "due 2026-11-25, open 1 EA NM-1000 A."), answer
+                                "due 2026-11-25, open 1 pcs NM-1000 A."), answer
     assert [source["label"] for source in answer["sources"]] == ["PO-00000007"]
 
     answer = ask(port, "What do we have in stock of part NM-1000?")
     assert answer["answer"] == (
-        "NM-1000 (Linear module) revision A: 1 EA in stock, 0 EA free, 1 EA reserved for 1 open "
-        "order lines, 2 EA still needed by them, 1 EA on order."), answer
+        "NM-1000 (Linear module) revision A: 1 pcs in stock, 0 pcs free, 1 pcs reserved for 1 open "
+        "order lines, 2 pcs still needed by them, 1 pcs on order."), answer
     assert sources(answer)[("master-data", "article")]["ui"] == f"/products/{ARTICLE_ID}"
     assert sources(answer)[("inventory", "article_stock")]["api"] == \
         "/v1/inventory/article-stock/revisions?sku=NM-1000"
@@ -302,11 +302,11 @@ def verify_permissions(port, seen):
     assert answer["answer"] == ("Auftrag SO-00000042 ist bestätigt und noch nicht geliefert. "
                                 "Laut Auftragsakte ist SO-00000042 blockiert: 1 Teil ist weder "
                                 "am Lager noch bestellt. "
-                                "Noch zu liefern: NM-1000 A 3 EA."), answer
+                                "Noch zu liefern: NM-1000 A 3 Stück."), answer
     assert answer["missing_permissions"] == ["procurement.purchase-order.read",
                                              "inventory.reservation.read"], answer
     assert [path for _, path in seen[before:]] == ["/v1/sales/order-directory/combined",
-                                                   f"/v1/sales/stage/order/{ORDER_ID}"]
+                                                   f"/v1/sales/stage/sales-order/{ORDER_ID}"]
     before = len(seen)
     ask(port, "What do we have in stock of part NM-1000?", subject="synthetic-editor", status=(403,))
     call(port, (403,), GOAL, body={"text": "Which purchase orders are late?"},
@@ -350,8 +350,8 @@ def proposal_call(port, method, path, status, **options):
 def verify_actions(port, writes):
     answer = ask(port, "Ship order 42")
     assert answer["source"] == "deterministic", answer
-    assert answer["answer"] == ("Ship from order SO-00000042: 1 EA NM-1000 A. Still waiting for stock: "
-                                "2 EA NM-1000 A. Inventory gives the shipment the next delivery note number."), answer
+    assert answer["answer"] == ("Ship from order SO-00000042: 1 pcs NM-1000 A. Still waiting for stock: "
+                                "2 pcs NM-1000 A. Inventory gives the shipment the next delivery note number."), answer
     proposal = answer["proposal"]
     assert proposal["command"] == "shipment" and proposal["status"] == "pending", proposal
     assert proposal["request"]["path"] == SHIPMENTS
