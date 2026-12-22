@@ -3,8 +3,8 @@
 //! A purchase order shows its prices to whoever may see purchase prices
 //! (`master-data.purchase-price.read`) and to whoever writes purchase orders, who agrees on them with the supplier.
 //! Everyone else who may read the order, such as the warehouse and sales, gets it without them:
-//! the fields are left out, the order says `prices_withheld`, and there is no printed order. One
-//! layer does it for every route, so a new route cannot forget it.
+//! the fields are left out, the order says `prices_withheld`, and there is no printed order and
+//! no price history. One layer does it for every route, so a new route cannot forget it.
 use super::{
     ISSUE_PURCHASE_PERMISSION,
     order_purchasing_http::{CONFIRMATION_PERMISSION, DRAFT_PERMISSION},
@@ -23,6 +23,17 @@ use serde_json::Value;
 const PURCHASE_PRICE_READ: &str = "master-data.purchase-price.read";
 pub(super) const PDF: &str = "/v1/procurement/order-purchase-orders/{id}/pdf";
 pub(super) const ISSUED_PDF: &str = "/v1/procurement/order-purchase-orders/{id}/issued/pdf";
+pub(super) const PRICE_HISTORY: &str = "/v1/procurement/price-history";
+const PRINTED: &str = "The printed purchase order shows purchase prices, which needs the permission master-data.purchase-price.read";
+/// Routes that say nothing without the prices, and why the answer is refused.
+const REFUSED: [(&str, &str); 3] = [
+    (PDF, PRINTED),
+    (ISSUED_PDF, PRINTED),
+    (
+        PRICE_HISTORY,
+        "The price history shows purchase prices, which needs the permission master-data.purchase-price.read",
+    ),
+];
 /// Every field that is a price or tells one.
 const FIELDS: [&str; 5] = [
     "unit_price",
@@ -68,19 +79,18 @@ pub(super) async fn layer(State(auth): State<Auth>, request: Request, next: Next
     if sees(&auth, request.headers()) {
         return next.run(request).await;
     }
-    let pdf = request
-        .extensions()
-        .get::<MatchedPath>()
-        .is_some_and(|path| [PDF, ISSUED_PDF].contains(&path.as_str()));
+    let refused = request.extensions().get::<MatchedPath>().and_then(|path| {
+        REFUSED
+            .into_iter()
+            .find(|(refused, _)| *refused == path.as_str())
+    });
     let response = next.run(request).await;
     if !response.status().is_success() {
         return response;
     }
-    if pdf {
+    if let Some((_, reason)) = refused {
         return Problem::new(StatusCode::FORBIDDEN)
-            .with_detail(
-                "The printed purchase order shows purchase prices, which needs the permission master-data.purchase-price.read",
-            )
+            .with_detail(reason)
             .into_response();
     }
     let (mut parts, body) = response.into_parts();

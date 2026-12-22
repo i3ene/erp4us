@@ -42,8 +42,8 @@ def printed(path, subject=BUYER):
         return response.status, response.headers.get("Content-Type"), response.read()
 
 
-def price(amount):
-    return {"amount": amount, "currency": "EUR", "per": {"value": "1", "unit": "EA"}}
+def price(amount, per="1"):
+    return {"amount": amount, "currency": "EUR", "per": {"value": per, "unit": "EA"}}
 
 
 def supplier(name):
@@ -347,6 +347,7 @@ def stock_purchasing(spares):
     assert call("/v1/procurement/reorder-purchase-orders", reorder)[2] == created
     assert below()[0] == []
     article_versions(sku, draft, mine[0])
+    price_history(sku, spares, issued)
 
 
 def without_prices(path, order):
@@ -405,6 +406,48 @@ def article_versions(sku, issued, drafted):
     assert status == 200 and none["items"] == [], none
     assert call(f"{lines}?sku={sku}")[0] == 400
 
+
+def price_history(sku, spares, first):
+    """What the article cost (ui#479): the issued order counts, the draft of the reorder does not."""
+    path = f"/v1/procurement/price-history?sku={sku}"
+    status, _, history = call(path)
+    assert status == 200 and history["period"] == "6m" and history["trend"] is None, history
+    [point] = history["points"]
+    assert point == history["current"] and point["purchase_order_number"] == first["purchase_order_number"], history
+    assert point["unit_price"] == price("12.5") and point["article_version"]["label"] == "v1.0", point
+
+    # The article gets cheaper: the next purchase is low against the median of both.
+    set_commercial(sku, kind="spare_part", purchase_price=price("1000", per="100"),
+                   preferred_supplier={"partner_id": spares["id"], "lead_time_days": 10})
+    orders = "/v1/procurement/order-purchase-orders"
+    status, _, draft = call(orders, {"command_id": str(uuid4()), "supplier_id": spares["id"], "lines": [
+        {"sku": sku, "quantity": {"value": "2", "unit": "EA"}}]})
+    assert status == 201, draft
+    assert call(path)[2] == history
+    second = f"{orders}/{draft['purchase_order_id']}"
+    assert call(second + "/issue", {"command_id": str(uuid4()), "expected_revision": 1})[0] == 200
+    status, _, history = call(path + f"&period=1w&supplier_id={spares['id']}")
+    assert status == 200 and [p["unit_price"] for p in history["points"]] == [price("12.5"), price("10")], history
+    assert history["current"]["article_version"]["label"] == "v1.1", history
+    assert history["trend"] == {"level": "low", "deviation_percent": "-11.1", "low": price("10"),
+                                "median": price("11.25"), "high": price("12.5")}, history
+    assert {row["purchases"] for row in history["periods"]} == {2} and not history["truncated"], history
+    assert [row["id"] for row in history["suppliers"]] == [spares["id"]] and history["other_currencies"] == []
+    assert call(path + f"&supplier_id={uuid4()}")[2]["current"] is None
+
+    # A cancelled order was not bought.
+    assert call(second + "/cancellation", {"command_id": str(uuid4()), "expected_revision": 2,
+                                           "reason": "Synthetic cancellation"})[0] == 200
+    assert call(path)[2]["points"] == [point]
+
+    # Every figure is a purchase price: refused as a whole to who may not see them.
+    for subject in ("synthetic-procurement-observer", "synthetic-mb-sales", "synthetic-reader"):
+        status, headers, problem = call(path, subject=subject)
+        assert status == 403 and is_problem(problem, 403), (subject, problem)
+    assert call(path, bearer=None)[0] == 401
+    for bad in ("/v1/procurement/price-history", path + "&period=2y", path + "&supplier_id=x", path + "&page=1"):
+        assert call(bad)[0] == 400, bad
+    assert call(path.replace(sku, "SYN-NEVER-BOUGHT"))[2]["current"] is None
 
 
 if __name__ == "__main__":

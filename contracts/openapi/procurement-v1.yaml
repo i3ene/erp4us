@@ -763,6 +763,39 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/OrderPurchaseProblem' }
         '503': { $ref: '#/components/responses/OrderPurchaseProblem' }
+  /v1/procurement/price-history:
+    parameters:
+      - { in: header, name: X-Nabs-Tenant, required: true, schema: { $ref: '#/components/schemas/CanonicalId' } }
+      - { in: header, name: X-Nabs-Organization, required: true, schema: { $ref: '#/components/schemas/CanonicalId' } }
+      - { in: query, name: sku, required: true, schema: { type: string, pattern: '^[A-Z0-9-]{1,32}$' } }
+      - in: query
+        name: period
+        description: How far back from today (UTC) to compare.
+        schema: { $ref: '#/components/schemas/PriceHistoryPeriod', default: 6m }
+      - in: query
+        name: supplier_id
+        description: Only purchases from this supplier.
+        schema: { $ref: '#/components/schemas/CanonicalId' }
+    get:
+      operationId: getPurchasePriceHistory
+      description: >
+        Requires procurement.purchase-order.read, and master-data.purchase-price.read or a permission to write
+        purchase orders: every figure is a purchase price. A read. What the article cost on issued, partly received
+        and received purchase orders, at the price agreed now, and whether the latest price is low, normal or high
+        for the period. Drafts, cancelled orders, text lines and supplier quotes do not count. Prices are per piece,
+        rounded half-up to six decimals. Only the currency of the latest purchase is compared (other_currencies
+        names the rest). An article nobody bought has an empty history. Reads the latest 500 purchase orders of the
+        article (truncated).
+      responses:
+        '200':
+          description: The price history.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PurchasePriceHistory' }
+        '400': { $ref: '#/components/responses/OrderPurchaseProblem' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/OrderPurchaseProblem' }
+        '503': { $ref: '#/components/responses/OrderPurchaseProblem' }
   /v1/procurement/order-purchase-orders/attention-today:
     get:
       operationId: getOrderPurchaseAttentionToday
@@ -2319,6 +2352,92 @@ components:
         left out; the printed order (pdf) answers 403.
       type: boolean
       const: true
+    PriceHistoryPeriod:
+      description: The last week, month, three months, six months or year.
+      type: string
+      enum: [1w, 1m, 3m, 6m, 1y]
+    PiecePrice:
+      description: The price of one piece.
+      $ref: '../schemas/business-values-v1.json#/$defs/UnitPrice'
+      properties:
+        amount: { pattern: '^[0-9]' }
+        per:
+          properties:
+            value: { const: '1' }
+            unit: { const: EA }
+    PricedPurchase:
+      description: One purchase order line of the article.
+      type: object
+      additionalProperties: false
+      required: [issued_at, purchase_order_id, purchase_order_number, supplier, quantity, unit_price, article_version]
+      properties:
+        issued_at: { type: string, format: date-time }
+        purchase_order_id: { $ref: '#/components/schemas/CanonicalId' }
+        purchase_order_number: { $ref: '#/components/schemas/PurchaseOrderNumber' }
+        supplier: { $ref: '#/components/schemas/OrderPurchaseSupplier' }
+        quantity: { $ref: '#/components/schemas/CountQuantity' }
+        unit_price: { $ref: '#/components/schemas/PiecePrice' }
+        article_version:
+          description: The version the line orders, so a price step can be read together with a new version.
+          oneOf: [{ $ref: '#/components/schemas/OrderedArticleVersion' }, { type: 'null' }]
+    PurchasePriceHistory:
+      type: object
+      additionalProperties: false
+      required: [sku, period, from, today, current, trend, points, periods, suppliers, other_currencies, truncated]
+      properties:
+        sku: { $ref: '#/components/schemas/Sku' }
+        period: { $ref: '#/components/schemas/PriceHistoryPeriod' }
+        from: { type: string, format: date, description: The first day of the period. }
+        today: { type: string, format: date }
+        current:
+          description: The latest purchase, also when it is older than the period. Null when nobody bought the article.
+          oneOf: [{ $ref: '#/components/schemas/PricedPurchase' }, { type: 'null' }]
+        trend:
+          description: >
+            The current price against the purchases in the period, each counted once. Null with fewer than two
+            purchases in the period or a median of zero.
+          oneOf:
+            - type: object
+              additionalProperties: false
+              required: [level, deviation_percent, low, median, high]
+              properties:
+                level:
+                  description: low is more than 10 % below the median, high more than 10 % above it, normal in between.
+                  type: string
+                  enum: [low, normal, high]
+                deviation_percent:
+                  description: How far the current price is from the median, with one decimal; negative is cheaper.
+                  $ref: '../schemas/business-values-v1.json#/$defs/Decimal'
+                low: { $ref: '#/components/schemas/PiecePrice' }
+                median: { $ref: '#/components/schemas/PiecePrice' }
+                high: { $ref: '#/components/schemas/PiecePrice' }
+            - type: 'null'
+        points:
+          description: The purchases in the period, oldest first.
+          type: array
+          items: { $ref: '#/components/schemas/PricedPurchase' }
+        periods:
+          description: How many purchases each period has, so a client offers only periods that show something.
+          type: array
+          minItems: 5
+          maxItems: 5
+          items:
+            type: object
+            additionalProperties: false
+            required: [period, purchases]
+            properties:
+              period: { $ref: '#/components/schemas/PriceHistoryPeriod' }
+              purchases: { type: integer, minimum: 0 }
+        suppliers:
+          description: Every supplier the article was bought from, whichever one is asked for.
+          type: array
+          items: { $ref: '#/components/schemas/OrderPurchaseSupplier' }
+        other_currencies:
+          description: Currencies of further purchases in the period, which are not compared.
+          type: array
+          uniqueItems: true
+          items: { $ref: '../schemas/business-values-v1.json#/$defs/Currency' }
+        truncated: { type: boolean, description: The period has more purchases than one answer reads. }
     ReorderProposal:
       type: object
       additionalProperties: false
