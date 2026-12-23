@@ -240,15 +240,8 @@ struct WorkPage {
     counts: Vec<Count>,
 }
 
-fn rank(priority: Priority) -> u8 {
-    match priority {
-        Priority::High => 0,
-        Priority::Normal => 1,
-        Priority::Low => 2,
-    }
-}
-
-/// Received mail to work on, highest priority first, then oldest first.
+/// Received mail as work. New mail: highest priority first, then oldest first. Assigned and done
+/// mail: last changed first.
 pub(crate) async fn list(
     State(app): State<App>,
     Extension(scope): Extension<Scope>,
@@ -281,26 +274,42 @@ pub(crate) async fn list(
         "work.purpose",
         doc! { "$in": purposes.iter().map(|purpose| name(*purpose)).collect::<Vec<_>>() },
     );
-    let mut items: Vec<MailRecord> = app
-        .mail
-        .messages
-        .find(filter)
-        .projection(crate::mail_search::without_search())
-        .sort(doc! { "created_at": 1 })
-        .limit(500)
-        .max_time(Duration::from_secs(5))
-        .await
-        .map_err(db_error)?
-        .try_collect()
-        .await
-        .map_err(db_error)?;
-    items.sort_by_key(|record| {
+    let (turns, sort): (&[Option<Priority>], _) = if state == WorkState::New {
         (
-            record.work.as_ref().map_or(1, |work| rank(work.priority)),
-            record.created_at,
+            &[
+                Some(Priority::High),
+                Some(Priority::Normal),
+                Some(Priority::Low),
+            ],
+            doc! { "created_at": 1 },
         )
-    });
-    items.truncate(limit);
+    } else {
+        (&[None], doc! { "updated_at": -1 })
+    };
+    let mut items: Vec<MailRecord> = Vec::new();
+    for priority in turns {
+        // A limit of 0 would read everything.
+        if items.len() == limit {
+            break;
+        }
+        if let Some(priority) = priority {
+            filter.insert("work.priority", name(priority));
+        }
+        let found: Vec<MailRecord> = app
+            .mail
+            .messages
+            .find(filter.clone())
+            .projection(crate::mail_search::without_search())
+            .sort(sort.clone())
+            .limit((limit - items.len()) as i64)
+            .max_time(Duration::from_secs(5))
+            .await
+            .map_err(db_error)?
+            .try_collect()
+            .await
+            .map_err(db_error)?;
+        items.extend(found);
+    }
 
     let mut new = scoped(scope.tenant, scope.organization);
     new.insert("direction", INBOUND);

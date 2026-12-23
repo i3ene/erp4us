@@ -749,7 +749,7 @@ paths:
       - $ref: '#/components/parameters/Organization'
     get:
       operationId: listMailWork
-      description: Requires documents.mail.process. Received mail to work on in a process step, highest priority first, then oldest first. A purpose belongs to one predefined role (sales and invoices_out to sales, purchasing and invoices_in to purchasing, service and general to administrator). counts gives the new mail per purpose over the whole company.
+      description: Requires documents.mail.process. Received mail to work on in a process step. New mail comes highest priority first, then oldest first; assigned and done mail last changed first. A purpose belongs to one predefined role (sales and invoices_out to sales, purchasing and invoices_in to purchasing, service and general to administrator). counts gives the new mail per purpose over the whole company.
       parameters:
         - { name: state, in: query, schema: { type: string, enum: [new, assigned, done], default: new } }
         - { name: purpose, in: query, schema: { $ref: '#/components/schemas/MailPurpose' } }
