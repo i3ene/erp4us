@@ -15,7 +15,8 @@ use uuid::Uuid;
 const OWNER_TIMEOUT: Duration = Duration::from_secs(6);
 /// An owner reads the whole list to count it.
 const COUNT_TIMEOUT: Duration = Duration::from_secs(30);
-const MAX_OWNER_BYTES: usize = 256 * 1024;
+/// A page of 50 orders with 50 lines each is about 1.5 MB.
+const MAX_OWNER_BYTES: usize = 4 * 1024 * 1024;
 const UNAVAILABLE: StatusCode = StatusCode::SERVICE_UNAVAILABLE;
 const QUOTE_PREVIEW: &str = "/v1/procurement/supplier-quote-draft-preview/policy-versioned";
 const ARTICLE_SEARCH: &str = "/v1/articles:search";
