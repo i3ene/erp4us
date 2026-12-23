@@ -763,7 +763,7 @@ async fn described(
     Ok((items, total))
 }
 
-/// One unit by its ID.
+/// One unit by its ID, with when its next maintenance is due.
 async fn one(
     State(state): State<Inventory>,
     headers: HeaderMap,
@@ -783,7 +783,16 @@ pub(super) async fn unit(
     id: &str,
 ) -> Result<Option<Map<String, Value>>> {
     let args = Map::from_iter([("instance_id".into(), id.into())]);
-    Ok(described(db, scope, &args).await?.0.pop())
+    let Some(mut unit) = described(db, scope, &args).await?.0.pop() else {
+        return Ok(None);
+    };
+    if let Some(maintenance) = super::maintenance::of_unit(db, scope, id).await? {
+        unit.insert(
+            "maintenance".into(),
+            serde_json::to_value(maintenance).map_err(Error::custom)?,
+        );
+    }
+    Ok(Some(unit))
 }
 
 /// Whether the caller may tie documents and mail to this unit: who may record work on it.

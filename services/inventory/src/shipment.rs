@@ -23,6 +23,7 @@ pub(crate) mod components;
 pub(crate) mod events;
 pub(crate) mod http;
 pub(crate) mod instances;
+mod maintenance;
 mod warranty;
 
 use crate::warehouse::journal;
@@ -189,6 +190,7 @@ pub(crate) async fn indexes(db: &Database) -> Result<()> {
     instances::indexes(db).await?;
     changes::indexes(db).await?;
     cases::indexes(db).await?;
+    maintenance::indexes(db).await?;
     shipments(db)
         .create_indexes([
             IndexModel::builder()
