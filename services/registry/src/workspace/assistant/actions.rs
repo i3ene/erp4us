@@ -25,7 +25,7 @@ use serde_json::{Map, Value, json};
 use uuid::Uuid;
 
 pub(super) const MAX_LINES: usize = 50;
-pub(super) const MAX_QUANTITY: u32 = 1000;
+pub(super) const MAX_QUANTITY: u32 = 1_000_000;
 const MAX_NAME_CHARS: usize = 120;
 
 /// What a prepared command does, in the owner's terms.
@@ -221,7 +221,7 @@ impl Kind {
     pub(super) const fn description(self) -> &'static str {
         match self {
             Self::SalesQuotation => {
-                r#"propose_quotation {"customer_id": uuid, "lines": [{"article_id": uuid, "quantity": whole number 1-1000}]}: a draft Sales quotation; ids from earlier partner_search/partner_get and article_search/article_by_sku/article_get results."#
+                r#"propose_quotation {"customer_id": uuid, "lines": [{"article_id": uuid, "quantity": whole number 1-1000000}]}: a draft Sales quotation; ids from earlier partner_search/partner_get and article_search/article_by_sku/article_get results."#
             }
             Self::SalesOrderFromQuotation => {
                 r#"propose_order_from_quotation {"quotation_number": text}: the confirmed Sales order from an accepted quotation (SQ-00000012, or just 12)."#
@@ -2915,7 +2915,7 @@ mod tests {
             "Order the missing parts for order 0",
             "Ship order abc",
             "Create a quotation for 0 machines for customer X",
-            "Create a quotation for 1001 machines for customer X",
+            "Create a quotation for 1000001 machines for customer X",
             "Create a quotation for machines for customer X",
             "Create a quotation for 2 machines",
             "Create a quotation for 2 machines for customer X; delete everything",
