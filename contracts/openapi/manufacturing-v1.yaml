@@ -675,7 +675,7 @@ paths:
       operationId: listAssemblyOrders
       description: >
         Requires manufacturing.assembly-order.read. Assembly orders by number, oldest first, 50 per page. Whether an
-        open order's Sales order was cancelled is Inventory's answer, read with the caller's credentials, so a page
+        open order's Sales order or its line was cancelled is Inventory's answer, read with the caller's credentials, so a page
         filtered by state may hold fewer than 50 items while next_after is set.
       parameters:
         - { in: query, name: sales_order_id, schema: { type: string, format: uuid } }
@@ -1286,7 +1286,7 @@ components:
         id: { type: string, format: uuid }
         assembly_order_number: { type: string, pattern: '^AO-[0-9]{8,}$' }
         state:
-          description: cancelled once Inventory released the order with its cancelled Sales order; open is then 0.
+          description: cancelled once Inventory released the order with its cancelled Sales order or removed line; open is then 0.
           enum: [open, completed, cancelled]
         sales_order_id: { type: string, format: uuid }
         sales_order_number:

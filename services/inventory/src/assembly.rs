@@ -146,8 +146,8 @@ struct Record {
     #[serde(with = "uuid::serde::hyphenated")]
     actor_id: Uuid,
     created_at: DateTime,
-    /// When the Sales order was cancelled: the components still reserved were released and
-    /// nothing more is assembled.
+    /// When the Sales order was cancelled or its line removed: the components still reserved
+    /// were released and nothing more is assembled.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     cancelled_at: Option<DateTime>,
 }
@@ -775,7 +775,8 @@ async fn complete_once(
     }
     if record.cancelled_at.is_some() {
         return Err(reject(Rejected::Conflict(
-            "The Sales order was cancelled; this assembly order builds nothing more".into(),
+            "The Sales order or its line was cancelled; this assembly order builds nothing more"
+                .into(),
         )));
     }
     let open = record.open();
@@ -1052,26 +1053,37 @@ pub(crate) async fn serial_numbers_by_line(
     Ok(lines)
 }
 
-/// Marks the open assembly orders of a cancelled Sales order cancelled, in the transaction that
-/// releases the order's reservations; the caller releases their component rows with it.
-pub(crate) async fn cancel_with_order(
+/// Cancels the open assembly orders of the lines `order` no longer has (`kept` is empty when the
+/// whole order was cancelled), in the transaction that releases those lines. Returns their IDs:
+/// the caller releases their component rows with it.
+pub(crate) async fn cancel_with_lines(
     session: &mut ClientSession,
     db: &Database,
     (tenant, organization): (&str, &str),
     order: Uuid,
-) -> Result<()> {
+    kept: Vec<String>,
+) -> Result<Vec<String>> {
+    let gone = doc! {
+        "_id.tenantId": tenant, "_id.organizationId": organization,
+        "salesOrderId": order.to_string(), "lineId": {"$nin": kept},
+        "cancelledAt": {"$exists": false},
+        "$expr": {"$lt": ["$completed", "$quantity"]},
+    };
+    let stopped: Vec<Record> = records(db)
+        .find(gone.clone())
+        .session(&mut *session)
+        .await?
+        .stream(&mut *session)
+        .try_collect()
+        .await?;
     records(db)
-        .update_many(
-            doc! {
-                "_id.tenantId": tenant, "_id.organizationId": organization,
-                "salesOrderId": order.to_string(), "cancelledAt": {"$exists": false},
-                "$expr": {"$lt": ["$completed", "$quantity"]},
-            },
-            doc! {"$set": {"cancelledAt": DateTime::now()}},
-        )
+        .update_many(gone, doc! {"$set": {"cancelledAt": DateTime::now()}})
         .session(session)
         .await?;
-    Ok(())
+    Ok(stopped
+        .into_iter()
+        .map(|record| record.key.assembly_order_id)
+        .collect())
 }
 
 pub(crate) fn routes(router: Router<Inventory>) -> Router<Inventory> {
@@ -1367,6 +1379,87 @@ mod tests {
         };
         assert_eq!(numbers(2).await, ["MCH-1-000001", "MCH-1-000004"]);
         assert_eq!(numbers(1).await, ["MCH-1-000005"]);
+    }
+
+    #[tokio::test]
+    #[ignore = "requires a disposable MongoDB replica set"]
+    async fn mongo_a_removed_line_takes_its_assembly_order_with_it() {
+        use crate::{
+            consumer::{FactLine, Intent, OrderFact},
+            sales_order,
+        };
+        let client = mongodb::Client::with_uri_str(
+            std::env::var("INVENTORY_RECEIPT_TEST_MONGO_URI").unwrap(),
+        )
+        .await
+        .unwrap();
+        let db = client.default_database().unwrap();
+        let scope = Scope {
+            actor: Uuid::new_v4(),
+            tenant: Uuid::new_v4(),
+            organization: Uuid::new_v4(),
+        };
+        let warehouse = preview::Warehouse {
+            tenant: scope.tenant,
+            organization: scope.organization,
+            id: Uuid::new_v4(),
+        };
+        let screws = warehouse.stock_key("PRT-1", None);
+        let balances = db.collection::<Document>("balances");
+        balances
+            .insert_one(doc! {
+                "_id": &screws, "available": 3, "expected": 0, "onHand": 3, "schemaVersion": 1,
+            })
+            .await
+            .unwrap();
+        let (removed, kept) = (Uuid::from_u128(2), Uuid::from_u128(3));
+        let mut fact = OrderFact {
+            message_id: Uuid::new_v4(),
+            correlation_id: Uuid::new_v4(),
+            order_id: Uuid::from_u128(1),
+            customer_id: None,
+            revision: 2,
+            intent: Intent::Confirmed,
+            lines: [removed, kept]
+                .map(|line_id| FactLine {
+                    line_id,
+                    sku: "MCH-1".into(),
+                    product_revision: None,
+                    article_version: None,
+                    requested: 2,
+                })
+                .into(),
+            whole_order: true,
+            delivery_date: None,
+        };
+        sales_order::apply(&db, warehouse, &fact).await.unwrap();
+        let assemblies = [Uuid::from_u128(12), Uuid::from_u128(13)];
+        for (id, line) in assemblies.into_iter().zip([removed, kept]) {
+            let mut wanted =
+                reserve(json!([{"sku": "PRT-1", "quantity": {"value": "2", "unit": "EA"}}]))
+                    .unwrap();
+            wanted.line_id = line;
+            stock_admission::transaction(&db, (&db, scope, id, &wanted), |session, ctx| {
+                reserve_once(session, ctx.0, (ctx.1, ctx.2, ctx.3)).boxed()
+            })
+            .await
+            .unwrap();
+        }
+        fact.message_id = Uuid::new_v4();
+        fact.revision = 3;
+        fact.intent = Intent::Changed;
+        fact.lines.remove(0);
+        sales_order::apply(&db, warehouse, &fact).await.unwrap();
+        let mut states = Vec::new();
+        for id in assemblies {
+            let key = Key::new(scope, id).bson().unwrap();
+            let record = records(&db).find_one(doc! {"_id": key}).await.unwrap();
+            states.push(record.unwrap().state());
+        }
+        assert_eq!(states, ["cancelled", "open"]);
+        // Its two screws are free again: one serves the other assembly order, one is left.
+        let stock = balances.find_one(doc! {"_id": &screws}).await.unwrap();
+        assert_eq!(stock.unwrap().get_i32("available"), Ok(1));
     }
 
     #[test]

@@ -969,9 +969,9 @@ paths:
       description: >
         Requires manufacturing.assembly-order.read or inventory.reservation.read. The state of up to 50 assembly
         orders, so Manufacturing can say which ones were cancelled with their Sales order. When Inventory applies a
-        Sales order cancellation it also releases the components still reserved or outstanding for the order's open
-        assembly orders and marks them cancelled, in the same transaction; a redelivered cancellation changes
-        nothing. Unknown IDs are left out. A read only.
+        Sales order cancellation, or a change that removes an order line, it also releases the components still
+        reserved or outstanding for the open assembly orders of what went and marks them cancelled, in the same
+        transaction; a redelivered event changes nothing. Unknown IDs are left out. A read only.
       parameters:
         - { in: header, name: X-Nabs-Tenant, required: true, schema: { type: string, format: uuid } }
         - { in: header, name: X-Nabs-Organization, required: true, schema: { type: string, format: uuid } }
@@ -1062,7 +1062,7 @@ paths:
         '401': { description: Missing or invalid bearer token }
         '403': { description: Missing grant }
         '404': { description: No such assembly order in the authorized scope }
-        '409': { description: 'Components missing (missing lists each component as {sku, quantity} with the integer pieces short), more than open (pieces_left, an integer), serial number taken, the Sales order was cancelled, or command used for other facts' }
+        '409': { description: 'Components missing (missing lists each component as {sku, quantity} with the integer pieces short), more than open (pieces_left, an integer), serial number taken, the Sales order or its line was cancelled, or command used for other facts' }
         '413': { description: Body too large }
         '415': { description: Expected application/json }
         '422': { description: Invalid quantity or serial numbers }
@@ -2188,7 +2188,7 @@ components:
       properties:
         assembly_order_id: { $ref: '#/components/schemas/CanonicalId' }
         state:
-          description: cancelled once the Sales order was cancelled; its components were released then and open is 0.
+          description: cancelled once the Sales order was cancelled or its line removed; its components were released then and open is 0.
           enum: [open, completed, cancelled]
         sales_order_id: { $ref: '#/components/schemas/CanonicalId' }
         line_id: { $ref: '#/components/schemas/CanonicalId' }

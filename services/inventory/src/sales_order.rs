@@ -349,16 +349,26 @@ async fn apply_once(
                     return Err(Error::custom(Rule::ConflictingLine));
                 }
                 let mut rows = rows;
-                if fact.intent == Intent::Cancelled {
-                    // The order's open assembly orders build nothing more: their components
-                    // still reserved or awaited are released with the order's lines.
+                if fact.whole_order && fact.intent != Intent::Confirmed {
+                    // Open assembly orders of a line the order no longer has build nothing
+                    // more: their components still reserved or awaited are released with it.
+                    let kept = fact.lines.iter().map(|line| line.line_id.to_string());
+                    let kept = kept.filter(|_| fact.intent == Intent::Changed).collect();
                     let tenant = scope.get_str("tenantId").map_err(Error::custom)?;
                     let organization = scope.get_str("organizationId").map_err(Error::custom)?;
+                    let stopped = crate::assembly::cancel_with_lines(
+                        session,
+                        db,
+                        (tenant, organization),
+                        fact.order_id,
+                        kept,
+                    )
+                    .await?;
                     let parts: Vec<Document> = reservations(db)
                         .find(doc! {
                             "_id.tenantId": tenant, "_id.organizationId": organization,
                             "_id.orderId": fact.order_id.to_string(),
-                            "assemblyOrderId": {"$exists": true},
+                            "assemblyOrderId": {"$in": stopped},
                             "cancellation": {"$exists": false},
                         })
                         .session(&mut *session)
@@ -370,13 +380,6 @@ async fn apply_once(
                         steps.push(Step::Release(rows.len()));
                         rows.push(part);
                     }
-                    crate::assembly::cancel_with_order(
-                        session,
-                        db,
-                        (tenant, organization),
-                        fact.order_id,
-                    )
-                    .await?;
                 }
                 let mut released: Vec<Document> = Vec::new();
                 let mut returned: Vec<Document> = Vec::new();
