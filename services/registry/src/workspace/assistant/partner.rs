@@ -476,13 +476,20 @@ fn exception(row: &Map<String, Value>, english: bool) -> String {
     let label = cell(row, "label")
         .and_then(Value::as_str)
         .unwrap_or_default();
+    let record = cell(row, "record").and_then(Value::as_str).unwrap_or("?");
+    let key = cell(row, "key").and_then(Value::as_str).unwrap_or_default();
     if english {
+        // Sales words the reason for its own order, without the number.
+        let order = if key.starts_with("sales-order.") {
+            format!("Order {record}: ")
+        } else {
+            String::new()
+        };
         return match cell(row, "next").and_then(Value::as_str) {
-            Some(next) => format!("{label} – {}", next.trim_end_matches('.')),
-            None => label.to_owned(),
+            Some(next) => format!("{order}{label} – {}", next.trim_end_matches('.')),
+            None => format!("{order}{label}"),
         };
     }
-    let record = cell(row, "record").and_then(Value::as_str).unwrap_or("?");
     let due = date(cell(row, "due"), false);
     let param = |name: &str| {
         row.get("params")
@@ -490,7 +497,6 @@ fn exception(row: &Map<String, Value>, english: bool) -> String {
             .and_then(Value::as_str)
             .unwrap_or("?")
     };
-    let key = cell(row, "key").and_then(Value::as_str).unwrap_or_default();
     match key {
         "partner-file.invoice-overdue" => {
             format!("Rechnung {record} ist seit {due} fällig – Kunden erinnern")
@@ -609,6 +615,11 @@ mod tests {
              Zu tun: Rechnung RE-00000001 ist seit 01.12.2026 fällig – Kunden erinnern; \
              Auftrag SO-00000002 ist gefährdet (Liefertermin 10.12.2026). \
              Nicht enthalten, weil du sie nicht lesen kannst oder sie gerade nicht erreichbar sind: Angebote."
+        );
+        let text = answer(&table(&parts), "K-10002", false, true);
+        assert!(
+            text.contains("; Order SO-00000002: Delivery date has passed."),
+            "{text}"
         );
     }
 
