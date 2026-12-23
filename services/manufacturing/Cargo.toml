@@ -18,9 +18,6 @@ nabs-owner-http = { workspace = true, features = ["hyper-transport", "response-h
 nabs-service-runtime.workspace = true
 nabs-table-export.workspace = true
 nabs-values.workspace = true
-http-body-util = "=0.1.5"
-hyper = { version = "=1.12.0", features = ["client", "http1"] }
-hyper-util = { version = "=0.1.21", features = ["tokio"] }
 mongodb = "=3.10.2"
 serde.workspace = true
 serde_json.workspace = true
@@ -29,6 +26,7 @@ tracing = "=0.1.44"
 uuid = { workspace = true, features = ["v4"] }
 
 [dev-dependencies]
+http-body-util = "=0.1.5"
 nabs-manufacturing.workspace = true
 
 [lints]
