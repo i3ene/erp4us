@@ -546,7 +546,8 @@ enum Purpose {
     Stock,
 }
 
-/// Groups what is to be bought into one purchase order per preferred supplier and currency.
+/// Groups what is to be bought into one purchase order per preferred supplier and currency, or
+/// several where that would be more lines than one can have.
 /// `facts` has an entry for every SKU (`None` = no such article); `suppliers` has the suppliers
 /// that Master Data still confirms as suppliers of this company.
 fn group<'a>(
@@ -637,8 +638,11 @@ fn group<'a>(
     }
     let mut purchase_orders = Vec::with_capacity(groups.len());
     for ((_, supplier_id, currency), lines) in groups {
-        let supplier = suppliers.get(&supplier_id).ok_or(Inconsistent)?.clone();
-        purchase_orders.push(order(supplier, currency, lines, today).ok_or(Inconsistent)?);
+        let supplier = suppliers.get(&supplier_id).ok_or(Inconsistent)?;
+        for lines in lines.chunks(events::MAX_LINES) {
+            let proposed = order(supplier.clone(), currency, lines.to_vec(), today);
+            purchase_orders.push(proposed.ok_or(Inconsistent)?);
+        }
     }
     Ok((purchase_orders, unresolved))
 }
@@ -1011,6 +1015,28 @@ pub(super) mod tests {
             assert_eq!(skipped[0].part.sku, "MB-CELL");
             assert_eq!(skipped[0].reason, Unresolved::Assembled);
         }
+    }
+
+    #[test]
+    fn many_parts_from_one_supplier_become_several_purchase_orders() {
+        let parts: Vec<Part> = (0..60).map(|n| part(&format!("MB-{n:03}"))).collect();
+        let article = facts(Some(price("2", "1")), Some((1, 2)));
+        let known = parts
+            .iter()
+            .map(|part| (part.sku.clone(), article.clone()))
+            .collect();
+        let (orders, skipped) = group(
+            Purpose::Stock,
+            parts.iter().map(|part| (part, Pieces(1))),
+            &known,
+            &HashMap::from([(Uuid::from_u128(1), supplier(1, "SUP-A"))]),
+            Date::constant(2026, 12, 20),
+        )
+        .unwrap();
+        assert!(skipped.is_empty());
+        let lines: Vec<usize> = orders.iter().map(|order| order.lines.len()).collect();
+        assert_eq!(lines, [events::MAX_LINES, 10]);
+        assert_eq!(orders[1].total.amount().to_string(), "20.00");
     }
 
     #[test]
