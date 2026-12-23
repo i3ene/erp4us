@@ -38,8 +38,8 @@ const BACKOFF: [Duration; 4] = [
     Duration::from_secs(8),
 ];
 const APPLY_TIMEOUT: Duration = Duration::from_secs(8);
-/// A Sales order has at most 50 lines, so its purchase orders have at most 50 parts.
-const MAX_LINES: usize = 50;
+/// What one purchase order can have; Inventory receives no more either.
+pub(super) const MAX_LINES: usize = 50;
 
 fn valid_sku(sku: &str) -> bool {
     nabs_article_code::is_valid(sku)

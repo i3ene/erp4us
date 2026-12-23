@@ -389,7 +389,7 @@ paths:
         Requires procurement.purchase-order.read, inventory.reservation.read,
         master-data.article.read and master-data.partner.read. Groups the missing parts by
         each article's preferred supplier in Master Data into one proposed purchase order per
-        supplier and currency, priced with the article's purchase_price or the purchase quantity
+        supplier and currency (several where it would have more than 50 lines), priced with the article's purchase_price or the purchase quantity
         break the missing quantity reaches (price_break_from, with a cheaper_break hint when a
         higher break costs less overall). An article bought in a larger unit is proposed in whole
         purchase units (packed), so quantity can be more than what is missing. The SKU of the order
@@ -622,7 +622,7 @@ paths:
         the rest is missing. `drafts` names the draft purchase orders with drafted parts. `builds` lists what to build, subassemblies first and the asked
         assembly last; a build is ready when all its direct parts are in stock. `purchases` lists
         the bought parts of these builds, `purchase_orders` the missing ones per preferred
-        supplier. The gross list is Manufacturing's explosion. A read: it writes nothing.
+        supplier, at most 50 lines each. The gross list is Manufacturing's explosion. A read: it writes nothing.
       parameters:
         - { in: query, name: sku, required: true, schema: { $ref: '#/components/schemas/Sku' } }
         - { in: query, name: product_revision, required: true, schema: { type: string, pattern: '^[A-Za-z0-9._-]{1,32}$' } }
@@ -704,7 +704,7 @@ paths:
         minimum stock (Master Data) whose free stock plus what is still to come on draft and
         issued purchase orders, less what waiting Sales order lines still need, is below the
         minimum, and proposes buying it up to the minimum again from its preferred supplier,
-        one purchase order per supplier and currency. Stock of every product revision counts;
+        one purchase order per supplier and currency, or several of at most 50 lines. Stock of every product revision counts;
         a line names the revision only where Inventory keeps exactly one. An article the company
         builds and that has no preferred supplier is in unresolved with the reason assembled. At most 200 articles
         with a minimum stock are checked; complete is false when there are more. A read: it
