@@ -173,14 +173,20 @@ fn valid_amount(amount: &str) -> bool {
             .all(|b| b.is_ascii_digit())
 }
 
-/// `7.250` and `7.25` are the same amount.
-fn same_amount(a: &str, b: &str) -> bool {
-    let canonical = |text: &str| {
-        let (whole, fraction) = text.split_once('.').unwrap_or((text, ""));
-        let whole = whole.trim_start_matches('0');
-        let fraction = fraction.trim_end_matches('0');
-        (whole.to_owned(), fraction.to_owned())
+/// `7.250` and `07.25` are `7.25`, the only way Master Data takes an amount.
+fn canonical(amount: &str) -> String {
+    let (whole, fraction) = amount.split_once('.').unwrap_or((amount, ""));
+    let whole = match whole.trim_start_matches('0') {
+        "" => "0",
+        digits => digits,
     };
+    match fraction.trim_end_matches('0') {
+        "" => whole.to_owned(),
+        digits => format!("{whole}.{digits}"),
+    }
+}
+
+fn same_amount(a: &str, b: &str) -> bool {
     canonical(a) == canonical(b)
 }
 
@@ -783,7 +789,7 @@ fn fill(
         let stored = &facts["purchase_price"];
         if stored.is_null() {
             facts["purchase_price"] = json!({
-                "amount": price.amount, "currency": price.currency,
+                "amount": canonical(&price.amount), "currency": price.currency,
                 "per": { "value": "1", "unit": UNIT },
             });
             filled.push("purchase_price");
@@ -1305,6 +1311,8 @@ mod tests {
         }
         assert!(same_amount("7.250", "7.25") && same_amount("07", "7.0"));
         assert!(!same_amount("7.25", "7.26"));
+        assert_eq!(canonical("012.50"), "12.5");
+        assert_eq!(canonical("0.00"), "0");
     }
 
     #[test]
@@ -1382,7 +1390,8 @@ mod tests {
         assert_eq!(filled, ["kind", "purchase_price", "preferred_supplier"]);
         assert!(conflicts.is_empty());
         assert_eq!(facts["kind"], "bought_in_part");
-        assert_eq!(facts["purchase_price"]["amount"], "0.40");
+        // Master Data refuses an amount with trailing zeros.
+        assert_eq!(facts["purchase_price"]["amount"], "0.4");
         let stored = json!({
             "kind": "bought_in_part",
             "purchase_price": {"amount": "0.5", "currency": "EUR", "per": {"value": "1", "unit": "EA"}},
