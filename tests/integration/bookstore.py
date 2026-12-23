@@ -25,7 +25,7 @@ from delivery import eventually
 from identity_fixture import (BACK_ROOM, BOOKSELLER, BOOKSTORE_TENANT, DEMO_SEED_SUBJECT, ORGANIZATION,
                               token)
 from machine_builder import SEED
-from order_purchasing import INVENTORY, PROCUREMENT
+from order_purchasing import COMPOSE, INVENTORY, PROCUREMENT
 from sales_drafts import MANUFACTURING, ORIGIN as SALES
 from smoke import base as MASTER_DATA, is_problem, request, wait_until_ready
 
@@ -215,6 +215,9 @@ def reorder_rows(skus):
 def main():
     for origin in (MASTER_DATA, SALES, PROCUREMENT, INVENTORY, MANUFACTURING):
         wait_until_ready(origin)
+    # An installation creates the indexes of the movement list before Inventory starts.
+    subprocess.run([*COMPOSE, "exec", "-T", "inventory", "/usr/local/bin/inventory", "provision-warehouse"],
+                   check=True, timeout=60)
     load_company()
     partner_files()
     suffix = uuid4().hex[:6].upper()
@@ -340,6 +343,14 @@ def main():
     assert reorder_rows({book_sku, pen_sku})[0] == {book_sku: 2, pen_sku: 1}
     nothing_of_manufacturing([book_sku, pen_sku])
 
+    # Both the goods receipt and the handover are in the warehouse's list of movements.
+    status, _, page = back_room(INVENTORY, f"/v1/inventory/warehouses/{warehouse}/stock-movements")
+    assert status == 200, page
+    moved = [(row["kind"], row["warehouse_delta"], row["references"].get("business_reference"))
+             for row in page["rows"] if row["item"].get("sku") == book_sku]
+    assert ("shipment", "-2", handed["delivery_note_number"]) in moved, moved
+    assert any(kind == "goods-receipt" and int(delta) > 0 for kind, delta, _ in moved), moved
+
     # 7. The shop's prices include VAT: the invoice is the fixed prices, 2 × 14.90 + 1.20, to the
     # cent. The preview says so before anything is written.
     assert sale["prices_include_vat"] is True and sale["total"]["amount"] == "31.00", sale
@@ -367,6 +378,8 @@ def main():
         status, _, table = floor(SALES, "/v1/assistant/tools/monthly_revenue", {})
         assert status == 200, (status, table)
         return Decimal(table["rows"][0]["net"]["amount"])
+    status, _, table = floor(SALES, "/v1/assistant/tools/invoice_payments", {"invoice_number": invoice["invoice_number"]})
+    assert status == 200 and [row.get("paid") for row in table["rows"]] == [None], (status, table)
     before, path = revenue(), f"/v1/sales/invoices/{issue['command_id']}"
     cancel = {"command_id": str(uuid4()), "reason": "Wrong address"}
     cancelled, again = twice(lambda: floor(SALES, f"{path}/cancellation", cancel))
