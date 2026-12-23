@@ -7,7 +7,7 @@ use super::{
 };
 use crate::{
     query::Inventory,
-    shipment::{components, instances},
+    shipment::{cases, components, instances},
     values::count_unit,
 };
 use axum::{
@@ -119,6 +119,7 @@ fn age_spec() -> Spec {
             Column::new("last_issue", "Last issue", ColumnType::Date),
             Column::new("days_without_issue", "Days without issue", ColumnType::Number),
             Column::new("issued_last_year", "Issued in 12 months", ColumnType::Quantity),
+            Column::new("recorded_since", "Recorded since", ColumnType::Date),
             Column::new("age_basis", "Age basis", ColumnType::Text),
         ],
     }
@@ -144,13 +145,14 @@ fn bin_spec() -> Spec {
     }
 }
 
-fn specs() -> [Spec; 5] {
+fn specs() -> [Spec; 6] {
     [
         stock_spec(),
         age_spec(),
         bin_spec(),
         instances::spec(),
         components::spec(),
+        cases::spec(),
     ]
 }
 
@@ -192,7 +194,18 @@ async fn run(
         .and_then(|arguments| spec.arguments(&arguments).ok())
         .ok_or(StatusCode::UNPROCESSABLE_ENTITY)?;
     if spec.name == components::TOOL {
-        return http::bounded(components::read(&state.db, scope, &spec, arguments))
+        if !["serial_number", "instance_id"]
+            .iter()
+            .any(|key| arguments.contains_key(*key))
+        {
+            return Err(StatusCode::UNPROCESSABLE_ENTITY);
+        }
+        let mut table = http::bounded(components::read(&state.db, scope, &spec, arguments)).await?;
+        components::name(&headers, scope, &mut table).await;
+        return Ok(Json(table));
+    }
+    if spec.name == cases::TOOL {
+        return http::bounded(cases::read(&state.db, scope, &spec, arguments))
             .await
             .map(Json);
     }
@@ -387,6 +400,7 @@ async fn stock_age(
                 "last_issue": age.last_issue,
                 "days_without_issue": age.days_without_issue,
                 "issued_last_year": quantity(&age.issued_last_year.value, count_unit()),
+                "recorded_since": age.recorded_since,
                 "age_basis": if age.at_least { "at_least" } else { "receipts" },
             }));
             cells.retain(|_, value| !value.is_null());
