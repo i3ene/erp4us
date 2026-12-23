@@ -25,6 +25,7 @@ use mongodb::{
 };
 use nabs_assistant_tools::canonical;
 use nabs_identity::Scope;
+use nabs_values::{Decimal, Quantity};
 use serde::{Deserialize, Serialize};
 use std::{collections::HashMap, time::Duration};
 
@@ -35,6 +36,8 @@ const INVALID: StatusCode = StatusCode::UNPROCESSABLE_ENTITY;
 const CONFLICT: StatusCode = StatusCode::CONFLICT;
 const UNAVAILABLE: StatusCode = StatusCode::SERVICE_UNAVAILABLE;
 const PAGE: usize = 25;
+/// The longest work one entry holds, in hours.
+const MAX_HOURS: i128 = 1000;
 
 pub(crate) async fn indexes(db: &Database) -> Result<(), Error> {
     let unique = |field: &str| {
@@ -74,6 +77,9 @@ struct Command {
     /// The day the work was done, when it differs from the day it was recorded.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     performed_on: Option<String>,
+    /// How long the work took; together, when several people were there.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    hours: Option<Quantity>,
     /// The service case this work closes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     case_id: Option<String>,
@@ -108,6 +114,7 @@ impl Command {
                 .as_deref()
                 .is_none_or(|id| canonical(id).is_some())
             && (!self.accepted || self.case_id.is_some())
+            && self.hours.as_ref().is_none_or(worked)
             && !self.reason.trim().is_empty()
             && self.reason.chars().count() <= 500
             && !self.reason.chars().any(char::is_control)
@@ -122,6 +129,14 @@ impl Command {
                 .flat_map(|p| std::iter::once(p).chain(&p.components))
                 .any(|p| p.instance_id.as_deref() == Some(instance))
     }
+}
+
+/// Hours to the hundredth, as a service is sold.
+fn worked(hours: &Quantity) -> bool {
+    hours.unit.as_str() == "H"
+        && hours.value.is_positive()
+        && hours.value.scale() <= 2
+        && Decimal::new(MAX_HOURS, 0).is_ok_and(|max| hours.value <= max)
 }
 
 /// Tomorrow is accepted so a late entry from a timezone ahead of UTC still fits.
@@ -540,6 +555,17 @@ mod tests {
         // An acceptance belongs to a case.
         assert!(!command(json!({"accepted": true})).valid(V1, today));
         assert!(command(json!({"accepted": true, "case_id": A})).valid(V1, today));
+        for (value, unit, good) in [
+            ("2.75", "H", true),
+            ("1000", "H", true),
+            ("0", "H", false),
+            ("1000.5", "H", false),
+            ("0.125", "H", false),
+            ("2", "EA", false),
+        ] {
+            let hours = json!({"hours": {"value": value, "unit": unit}});
+            assert_eq!(command(hours).valid(V1, today), good, "{value} {unit}");
+        }
         let cabinet = json!({"article_id": V2, "version_id": V2, "quantity": {"value": "1", "unit": "EA"},
                              "serial_number": "C-1", "components": [part(V1, "D-17")]});
         let delivered: Vec<Component> = serde_json::from_value(json!([cabinet])).unwrap();

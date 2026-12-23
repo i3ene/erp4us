@@ -51,8 +51,9 @@ def prove_service_cases(port, machine, customer):
                          (f"number={case['number']}", 1), (f"customer_id={uuid4()}", 0)):
         assert len(call(port, 200, "GET", "service-cases?" + query)["items"]) == count, query
     work = {"command_id": str(uuid4()), "expected_revision": 0, "kind": "repair", "case_id": case["id"],
-            "performed_on": "2026-12-20", "reason": "Belt tensioned"}
-    call(port, 201, "POST", f"instances/{machine}/changes", work)
+            "performed_on": "2026-12-20", "reason": "Belt tensioned", "hours": {"value": "1.5", "unit": "H"}}
+    entry = call(port, 201, "POST", f"instances/{machine}/changes", work)
+    assert entry["command"]["hours"] == work["hours"], entry
     done = call(port, 200, "GET", path)
     assert (done["state"], done["work_revision"]) == ("done", 1), done
     table = call(port, 200, "POST", "/v1/assistant/tools/service_cases", {"number": case["number"]})
