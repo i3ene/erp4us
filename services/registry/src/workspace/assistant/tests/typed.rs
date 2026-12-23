@@ -98,6 +98,35 @@ fn specs() -> Vec<Value> {
                 column("lead_time_days", "number"),
             ],
         ),
+        spec(
+            "open_po_lines",
+            "purchase_order_lines",
+            vec![
+                param("text", "text", false),
+                json!({"name": "when", "description": "Due.", "type": "choice",
+                       "choices": ["tomorrow"]}),
+                json!({"name":"limit", "type":"integer", "description":"Rows.", "maximum":50}),
+            ],
+            vec![
+                column("sku", "text"),
+                column("name", "text"),
+                column("open_quantity", "quantity"),
+                column("supplier", "text"),
+                column("due_date", "date"),
+            ],
+        ),
+        spec(
+            "overdue_invoices",
+            "invoices",
+            Vec::new(),
+            vec![
+                column("invoice_number", "text"),
+                column("customer", "text"),
+                column("remaining", "money"),
+                column("due_date", "date"),
+                column("status", "text"),
+            ],
+        ),
     ]
 }
 
@@ -331,6 +360,12 @@ async fn owners() -> Mock {
                 "sku": "NM-MOTOR-48", "name": "Motor 48 V", "purchase_price": eur("85.00"),
                 "supplier": "Synthetic Motors", "supplier_article_number": "SM-48",
                 "lead_time_days": 10})],
+            "open_po_lines" => vec![json!({
+                "sku": "NM-MOTOR-48", "name": "Motor 48 V", "open_quantity": each("4"),
+                "supplier": "Synthetic Motors S.r.l.", "due_date": "2026-12-24"})],
+            "overdue_invoices" => vec![json!({
+                "invoice_number": "INV-00000004", "customer": "Synthetic Customer",
+                "remaining": {"amount": "595.00", "currency": "EUR"}, "due_date": "2026-12-22", "status": "overdue"})],
             _ => Vec::new(),
         };
         Reply::json(200, &table(tool, &arguments, rows))
@@ -560,7 +595,7 @@ async fn the_done_when_questions_are_answered_and_followed_up_without_a_model() 
     let answer = &stocked;
     assert_eq!(
         answer["answer"],
-        "2 davon haben Bestand: NM-1000 Machine NM (2 EA), NM-3000 Machine NM3 (5 EA).",
+        "2 davon haben Bestand: NM-1000 Machine NM (2 Stück), NM-3000 Machine NM3 (5 Stück).",
         "{stocked}"
     );
     let rows = answer["result"]["rows"].as_array().unwrap();
@@ -593,6 +628,30 @@ async fn the_done_when_questions_are_answered_and_followed_up_without_a_model() 
         json!(["Welche Artikel enthalten NM-1000?"]),
         "{lost}"
     );
+}
+
+#[tokio::test]
+async fn dates_read_in_the_language_of_the_answer_and_a_sentence_ends_once() {
+    let owner = owners().await;
+    let gateway = Gateway::start_with_config(&PERMISSIONS, config(&owner), None).await;
+    for (question, answer) in [
+        (
+            "Was kommt morgen?",
+            "Morgen fällig: NM-MOTOR-48 Motor 48 V: 4 Stück von Synthetic Motors S.r.l.",
+        ),
+        (
+            "Wann kommen die Motoren?",
+            "Noch offen: NM-MOTOR-48 Motor 48 V: 4 Stück von Synthetic Motors S.r.l. am 24.12.2026.",
+        ),
+        (
+            "Überfällige Rechnungen",
+            "Überfällige Rechnungen: 1. INV-00000004 · Synthetic Customer: 595,00 €, überfällig, \
+             fällig am 22.12.2026.",
+        ),
+    ] {
+        let body = ask(&gateway, question, None).await;
+        assert_eq!(body["answer"], answer, "{body}");
+    }
 }
 
 #[tokio::test]
