@@ -27,6 +27,7 @@ mod letterhead;
 mod quotation;
 pub(crate) use quotation::{NumberFilter, Pending, SavedQuotation, Validity};
 pub(crate) mod timeline;
+pub(crate) mod working_time;
 
 /// Orders written since multi-line orders keep their state in `draft`.
 const SCHEMA_VERSION: u32 = 2;
@@ -770,6 +771,7 @@ impl Store {
         directory::create_indexes(&orders).await?;
         invoice::indexes(&db).await?;
         invoice_export::indexes(&db).await?;
+        working_time::indexes(&db).await?;
         let sequences = db.collection_with_options(
             "order_sequences",
             CollectionOptions::builder()

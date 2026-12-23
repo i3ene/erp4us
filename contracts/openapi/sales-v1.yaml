@@ -1328,6 +1328,68 @@ paths:
         '404': { description: No matching order or line in this organization }
         '422': { description: 'The order is a draft or cancelled, or the line is goods, not a service' }
         '503': { description: Storage unavailable }
+  /v1/sales/orders/{id}/working-time:
+    parameters:
+      - $ref: '#/components/parameters/Tenant'
+      - $ref: '#/components/parameters/Organization'
+      - { in: path, name: id, required: true, schema: { $ref: '#/components/schemas/DirectoryUuid' } }
+    get:
+      operationId: getSalesOrderWorkingTime
+      description: >-
+        Requires sales.order.read. The hours people worked on the lines of an order, in total, per
+        line and entry by entry, the latest day first. They say what the work took; what the
+        customer pays stays the quantity on the order line.
+      responses:
+        '200':
+          description: The working time on the order
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/WorkingTime' }
+        '400': { description: 'Invalid scope or ID' }
+        '401': { description: Missing or invalid bearer token }
+        '403': { description: Missing exact permission in this scope }
+        '404': { description: No matching order in this organization }
+        '503': { description: Storage unavailable }
+    post:
+      operationId: recordSalesOrderWork
+      description: >-
+        Requires sales.order.service-done. Records the caller's own work on any line of a confirmed
+        order, also after the line is done. The same request again returns the entry it made (200).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/Work' }
+      responses:
+        '200': { $ref: '#/components/responses/WorkEntry' }
+        '201': { $ref: '#/components/responses/WorkEntry' }
+        '400': { description: 'Invalid scope, ID or command shape' }
+        '401': { description: Missing or invalid bearer token }
+        '403': { description: Missing exact permission in this scope }
+        '404': { description: No matching order or line in this organization }
+        '409': { description: 'The ID was used for another entry, or its entry was removed' }
+        '413': { description: Command body over 4 KiB }
+        '415': { description: Unsupported command media type }
+        '422': { description: 'The hours, day or note are not possible, the order is a draft or cancelled, or it already holds 1000 entries' }
+        '503': { description: Storage unavailable }
+  /v1/sales/orders/{id}/working-time/{entry_id}:
+    parameters:
+      - $ref: '#/components/parameters/Tenant'
+      - $ref: '#/components/parameters/Organization'
+      - { in: path, name: id, required: true, schema: { $ref: '#/components/schemas/DirectoryUuid' } }
+      - { in: path, name: entry_id, required: true, schema: { $ref: '#/components/schemas/DirectoryUuid' } }
+    delete:
+      operationId: removeSalesOrderWork
+      description: >-
+        Requires sales.order.service-done. Takes back a wrong entry; to correct one, remove it and
+        record it again. Removing it twice changes nothing.
+      responses:
+        '204': { description: The entry no longer counts }
+        '400': { description: 'Invalid scope or ID' }
+        '401': { description: Missing or invalid bearer token }
+        '403': { description: Missing exact permission in this scope }
+        '404': { description: No matching entry on this order }
+        '503': { description: Storage unavailable }
   /v1/sales/orders/{id}/pdf:
     parameters:
       - $ref: '#/components/parameters/Tenant'
@@ -1847,6 +1909,11 @@ components:
         application/json:
           schema: { $ref: '#/components/schemas/QuotationDecisionCommand' }
   responses:
+    WorkEntry:
+      description: The recorded work
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/WorkEntry' }
     TableFile:
       description: >
         The file, as an attachment. In CSV, a text that a spreadsheet program would run as a formula
@@ -2054,6 +2121,48 @@ components:
             amount: { not: { const: '0.00' } }
         payment_date: { type: string, format: date, description: No later than today in UTC. }
         reference: { type: string, minLength: 1, maxLength: 140, description: Trimmed text without control characters. }
+    Hours:
+      description: Hours with at most two decimals, for example 2.5 H.
+      $ref: '../schemas/business-values-v1.json#/$defs/Quantity'
+      properties:
+        unit: { const: H }
+    Work:
+      type: object
+      additionalProperties: false
+      required: [id, line_id, hours, worked_on]
+      properties:
+        id: { $ref: '#/components/schemas/DirectoryUuid' }
+        line_id: { $ref: '#/components/schemas/DirectoryUuid' }
+        hours: { $ref: '#/components/schemas/Hours', description: More than 0 and up to 24 hours. }
+        worked_on: { type: string, format: date, description: The day of the work, today at the latest. }
+        note: { type: string, minLength: 1, maxLength: 500 }
+    WorkEntry:
+      type: object
+      required: [id, line_id, hours, worked_on, worked_by, recorded_at]
+      properties:
+        id: { $ref: '#/components/schemas/DirectoryUuid' }
+        line_id: { $ref: '#/components/schemas/DirectoryUuid', description: 'A line of the order, or one a later change took out.' }
+        hours: { $ref: '#/components/schemas/Hours' }
+        worked_on: { type: string, format: date }
+        note: { type: string }
+        worked_by: { $ref: '#/components/schemas/DirectoryUuid' }
+        worked_by_name: { $ref: '#/components/schemas/ActorName' }
+        recorded_at: { type: string, format: date-time }
+    WorkingTime:
+      type: object
+      required: [total, lines, items]
+      properties:
+        total: { $ref: '#/components/schemas/Hours' }
+        lines:
+          description: The lines with working time.
+          type: array
+          items:
+            type: object
+            required: [line_id, hours]
+            properties:
+              line_id: { $ref: '#/components/schemas/DirectoryUuid' }
+              hours: { $ref: '#/components/schemas/Hours' }
+        items: { type: array, maxItems: 1000, items: { $ref: '#/components/schemas/WorkEntry' } }
     Payment:
       type: object
       required: [payment, recorded_by, recorded_at, remaining]
