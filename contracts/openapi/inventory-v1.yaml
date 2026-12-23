@@ -2368,12 +2368,10 @@ components:
         allocations:
           description: Waiting order lines that get found pieces.
           type: array
-          maxItems: 500
           items: { $ref: '#/components/schemas/StockCorrectionLine' }
         withdrawals:
           description: Order lines that give reserved pieces back and wait for them again.
           type: array
-          maxItems: 500
           items: { $ref: '#/components/schemas/StockCorrectionLine' }
     StockCorrection:
       description: A booked correction; the outcome fields as in StockCorrectionOutcome.
@@ -2779,7 +2777,6 @@ components:
               on_order: { $ref: '#/components/schemas/ReceiptQuantity', description: Issued and not yet received. }
               orders:
                 type: array
-                maxItems: 500
                 description: Open order lines in the order received goods are allocated to them.
                 items:
                   type: object
@@ -2794,7 +2791,6 @@ components:
                     outstanding: { $ref: '#/components/schemas/ReceiptQuantity' }
               purchase_orders:
                 type: array
-                maxItems: 500
                 items:
                   type: object
                   additionalProperties: false

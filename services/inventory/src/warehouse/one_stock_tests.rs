@@ -3,7 +3,7 @@ use super::{reservation, shelf, stock, store};
 use crate::{
     consumer::{self, FactLine, Intent, OrderFact, Step},
     item::Item,
-    order_receipt::{ArticleVersion, stock::Pool},
+    order_receipt::{self, ArticleVersion, stock::Pool},
     preview, sales_order, shipment, stock_admission,
 };
 use futures_util::{FutureExt, TryStreamExt, future::join_all};
@@ -952,4 +952,42 @@ async fn a_booking_is_listed_with_its_shelf_move() {
     assert_eq!(rows[0]["kind"], "shipment");
     assert_eq!(rows[0]["warehouse_delta"], "-1");
     assert_eq!(rows[1]["kind"], "location-placement");
+}
+
+#[tokio::test]
+#[ignore = "requires INVENTORY_RECEIPT_TEST_MONGO_URI"]
+async fn a_popular_article_serves_the_earliest_delivery_date_first() {
+    let shop = shop().await;
+    for _ in 0..500 {
+        shop.order("BESTSELLER", 1, None).await;
+    }
+    let mut due = shop.fact("BESTSELLER", 1, None);
+    due.delivery_date = Some("2026-12-24".into());
+    let (order, _) = shop.apply(&due).await;
+    let mut session = shop.db.client().start_session().await.unwrap();
+    let company = (shop.scope.tenant, shop.scope.organization);
+    let pool = shop.pool("BESTSELLER", None);
+    let waiting = order_receipt::in_turn(&mut session, &shop.db, company, &pool)
+        .await
+        .unwrap();
+    assert_eq!(waiting.len(), 501);
+    assert_eq!(waiting[0].0.order_id, order);
+}
+
+#[tokio::test]
+#[ignore = "requires INVENTORY_RECEIPT_TEST_MONGO_URI"]
+async fn a_large_shop_sees_every_article_on_its_shelves() {
+    let shop = shop().await;
+    let rows = (0..2001).map(|number| {
+        let pool = shop.pool(&format!("BOOK-{number}"), None);
+        doc! {
+            "_id": stock::located_id(&pool, shop.bench), "available": 1, "onHand": 1,
+            "held": 0, "stockRevision": 1, "schemaVersion": stock::LOCATED,
+        }
+    });
+    store::balances(&shop.db).insert_many(rows).await.unwrap();
+    let shelves = shelf::of_warehouse(&shop.db, shop.scope, shop.warehouse.id);
+    let shelves = shelves.await.unwrap().unwrap();
+    let shown: usize = shelves.iter().map(|shelf| shelf.articles.len()).sum();
+    assert_eq!(shown, 2001);
 }

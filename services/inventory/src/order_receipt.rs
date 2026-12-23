@@ -36,8 +36,6 @@ const INBOX: &str = "purchase_order_inbox";
 pub(crate) const MAX_PIECES: i32 = 1_000_000;
 /// A Sales order has at most 50 lines, so its purchase orders have at most 50.
 pub(crate) const MAX_LINES: usize = 50;
-/// Bound on the waiting order lines read for one article.
-pub(crate) const MAX_WAITING: i64 = 500;
 const SCHEMA_VERSION: i32 = 1;
 
 /// Why a receipt is refused.
@@ -892,7 +890,6 @@ pub(crate) async fn in_turn(
 ) -> Result<Vec<(Waiting, Document)>> {
     let rows: Vec<Document> = preview::reservations(db)
         .find(waiting_filter(stock, true))
-        .limit(MAX_WAITING)
         .session(&mut *session)
         .await?
         .stream(&mut *session)
