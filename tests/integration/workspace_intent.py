@@ -244,7 +244,9 @@ def verify_list_keys(port):
         "admin.directory-users", "admin.directory-organizations", "admin.scopes", "admin.services",
         "admin.history", "admin.runtime", "admin.logs", "admin.databases", "admin.messaging", "admin.consumers",
         "documents.files", "admin.health", "admin.log-window", "stock-threshold",
-        "supplier-prices", "sales-orders.fulfillment",
+        "supplier-prices", "sales-orders.fulfillment", "sales-calculations", "delivered-units",
+        "service-cases", "build-builds", "build-parts", "build-recent", "stock-run-used",
+        "manufacturing.assembly-orders",
     ):
         path = LAYOUT + key
         call(port, (200,), path, method="PUT", body=empty, **reader)
@@ -1286,6 +1288,8 @@ def workspace_policy(env):
             "inventory.warehouse-stock.directory.read", "inventory.warehouse-stock.journal.read",
             "inventory.warehouse-stock.count.read", "inventory.kanban.read", "manufacturing.plan.read",
             "inventory.stock-threshold.read", "master-data.supplier-catalog.read",
+            "sales.calculation.read", "inventory.instance.read", "manufacturing.stock-run.read",
+            "manufacturing.assembly-order.read",
             "procurement.supplier-quote-draft.read",
         ]}],
     }
