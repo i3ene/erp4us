@@ -1372,6 +1372,32 @@ paths:
         '415': { description: Unsupported command media type }
         '422': { description: 'The hours, day or note are not possible, the order is a draft or cancelled, or it already holds 1000 entries' }
         '503': { description: Storage unavailable }
+  /v1/sales/orders/{id}/costs:
+    parameters:
+      - $ref: '#/components/parameters/Tenant'
+      - $ref: '#/components/parameters/Organization'
+      - { in: path, name: id, required: true, schema: { $ref: '#/components/schemas/DirectoryUuid' } }
+    get:
+      operationId: getSalesOrderCosts
+      description: >-
+        Requires sales.order.read and sales.calculation.read. What the order was to cost, from the
+        calculation of the quotation the customer accepted, and what it has cost so far: the
+        material Procurement names (procurement-v1, getSalesOrderMaterialCost, read with the
+        caller's token) and the recorded hours at the calculated cost of an hour. Labour at a flat
+        rate and other costs count as calculated, because nobody records them. Once the order is
+        complete, material or work that was to come and nobody recorded is not known instead of
+        free of charge. A read; nothing is written.
+      responses:
+        '200':
+          description: The planned and the actual costs of the order
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OrderCosts' }
+        '400': { description: 'Invalid scope or ID' }
+        '401': { description: Missing or invalid bearer token }
+        '403': { description: Missing exact permission in this scope }
+        '404': { description: No matching order in this organization }
+        '503': { description: Storage unavailable }
   /v1/sales/orders/{id}/working-time/{entry_id}:
     parameters:
       - $ref: '#/components/parameters/Tenant'
@@ -2148,6 +2174,25 @@ components:
         worked_by: { $ref: '#/components/schemas/DirectoryUuid' }
         worked_by_name: { $ref: '#/components/schemas/ActorName' }
         recorded_at: { type: string, format: date-time }
+    OrderCosts:
+      type: object
+      required: [net, complete, so_far]
+      properties:
+        net: { $ref: '#/components/schemas/Money', description: What the customer pays without VAT. }
+        complete: { type: boolean, description: Everything is shipped and every service is done. }
+        planned: { $ref: '#/components/schemas/OrderCostFigures', description: Absent for an order without a calculation. }
+        so_far: { $ref: '#/components/schemas/OrderCostFigures', description: Its margin is absent until the order is complete. }
+    OrderCostFigures:
+      type: object
+      required: [hours]
+      properties:
+        material: { $ref: '#/components/schemas/Money', description: Absent when a price is not known or the caller may not read it. }
+        hours: { $ref: '#/components/schemas/Hours' }
+        labour: { $ref: '#/components/schemas/Money', description: Absent when the cost of an hour is not known. }
+        other: { $ref: '#/components/schemas/Money', description: Absent when an amount is not known. }
+        cost: { $ref: '#/components/schemas/Money', description: The sum; absent as long as a part of it is. }
+        margin: { $ref: '#/components/schemas/Money', description: net − cost. }
+        margin_percent: { type: string, description: 'The margin in percent of net, one decimal.' }
     WorkingTime:
       type: object
       required: [total, lines, items]

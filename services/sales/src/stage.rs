@@ -44,7 +44,7 @@ use crate::domain::{Fulfillment, ServiceStatus, ShipmentStatus, Status, fulfillm
 
 const OWNER_TIMEOUT: Duration = Duration::from_secs(3);
 const MAX_RESPONSE_BYTES: usize = 256 * 1024;
-const PROCUREMENT: (&str, &str) = ("procurement:8094", "procurement");
+pub(crate) const PROCUREMENT: (&str, &str) = ("procurement:8094", "procurement");
 const MANUFACTURING: (&str, &str) = ("manufacturing:8090", "manufacturing");
 /// Registry knows who took over an open step (#826); it is optional, so without it cards have
 /// no assignee.
@@ -798,7 +798,7 @@ async fn fetch<T: serde::de::DeserializeOwned>(
     fetch_from(PROCUREMENT, path, query, bearer, scope).await
 }
 
-async fn fetch_from<T: serde::de::DeserializeOwned>(
+pub(crate) async fn fetch_from<T: serde::de::DeserializeOwned>(
     (address, host): (&str, &str),
     path: String,
     query: Option<serde_json::Value>,
@@ -1069,7 +1069,7 @@ fn scope_ok(app: &Sales, headers: &HeaderMap, permission: &str) -> bool {
     scope(&app.auth, headers, permission).is_ok()
 }
 
-fn owner(scope: Scope) -> OwnerScope {
+pub(crate) fn owner(scope: Scope) -> OwnerScope {
     OwnerScope {
         tenant_id: scope.tenant,
         organization_id: scope.organization,
