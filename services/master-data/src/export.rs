@@ -117,6 +117,15 @@ fn number(value: Option<String>) -> Cell {
     value.map_or(Cell::Empty, Cell::Number)
 }
 
+/// Says when the sales price includes VAT. A company with net prices gets no column for it.
+fn sales_price_basis(item: &Value, language: Language) -> Cell {
+    if item.pointer("/commercial/sales_price_includes_vat") == Some(&Value::Bool(true)) {
+        Cell::text(language.say(label("incl. VAT", "inkl. USt.")))
+    } else {
+        Cell::Empty
+    }
+}
+
 /// `Kunde, Lieferant`, as the import reads it.
 fn roles(item: &Value, language: Language) -> Cell {
     let has = |role: &str| {
@@ -180,6 +189,12 @@ const ARTICLES: &[Column] = &[
         column("price", "", "", Show::Money("/commercial/sales_price")),
         SALES_PRICE,
     ),
+    sparse(column(
+        "price",
+        "Prices",
+        "Preise",
+        Show::Of(sales_price_basis),
+    )),
     named(
         sparse(column(
             "price",
@@ -345,6 +360,18 @@ fn address(item: &Value, part: &str) -> Cell {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn a_sales_price_says_when_it_includes_vat() {
+        let basis =
+            |commercial: Value| sales_price_basis(&json!({"commercial": commercial}), Language::De);
+        assert_eq!(
+            basis(json!({"sales_price_includes_vat": true})),
+            Cell::text("inkl. USt.")
+        );
+        assert_eq!(basis(json!({"sales_price": {"amount": "1"}})), Cell::Empty);
+    }
 
     /// Two headings that mean the same column would lose one of them on the way back.
     #[test]
