@@ -427,7 +427,7 @@ fn orders(text: &str) -> Vec<String> {
 }
 
 /// The same in a question, where "Auftrag 42" and "order 42" name one too.
-fn asked_orders(lower: &str) -> Vec<String> {
+pub(super) fn asked_orders(lower: &str) -> Vec<String> {
     order_words(lower, |word, before, earlier| {
         word.starts_with("so-")
             || ["auftrag", "kundenauftrag", "order"].contains(&before) && earlier != "purchase"
@@ -750,7 +750,7 @@ pub(super) fn order_question(lower: &str) -> Option<(About, String, Language)> {
     let language = language_of(lower);
     if reply_asked(lower) {
         Some((About::Reply, number, language))
-    } else if shipping_asked(lower) {
+    } else if shipping_asked(lower) && !super::process::when_delivered(lower) {
         Some((About::Shipped, number, language))
     } else {
         None
