@@ -1430,7 +1430,9 @@ paths:
         Manufacturing names the assembly order (manufacturing.assembly-order.read; without it
         the reason has no number). Its params name assembly_order, ready_date, due_date, part,
         supply_date, date_basis, purchase_order and lead_time_days; record is the purchase order
-        holding the part up and refs the assembly order. That purchase order adds no second
+        holding the part up and refs the assembly order. When that part is overdue nobody knows yet
+        when it comes: was_due names the day it was due instead of supply_date, and next_step asks
+        the supplier instead of proposing a date. That purchase order adds no second
         reason. The severity starts with the order's confirmation, so a repeated supplier
         confirmation is the same exception. Facts that cannot be read are named in incomplete. next_step is a short hint derived from the same facts, most
         pressing first: confirm a draft, for a part nobody ordered (sku, missing) the step that
