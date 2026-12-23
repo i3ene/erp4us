@@ -506,6 +506,8 @@ def exercise_invoices(call, ports):
     found = taken()
     assert HANDED_OVER == list(INVOICES), HANDED_OVER
     assert found["work"]["state"] == "done", found["work"]
+    done = call.ok(200, "GET", "/v1/documents/mail/work?state=done")["items"]
+    assert len(done) > 1 and done[0]["id"] == mail["id"], done  # the last change first
     assert {r["id"] for r in found["references"] if r["kind"] == "supplier-invoice"} == set(INVOICES.values()), found
 
 
