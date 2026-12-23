@@ -691,6 +691,9 @@ async fn the_supplier_file_names_overdue_purchase_orders_and_what_is_left_out() 
     const SUPPLIER_ID: &str = "00000000-0000-4000-8000-0000000000e1";
     let supplier = json!({"id": SUPPLIER_ID, "code": "L-20001", "name": "Synthetic Works",
                           "roles": ["supplier"]});
+    // A full page of long orders is no reason to leave them out.
+    let mut orders = purchase_orders();
+    orders["items"][0]["note"] = json!("x".repeat(1_500_000));
     let routes = |procurement: u16| {
         vec![
             ("/v1/partners/", 200, supplier.clone()),
@@ -702,7 +705,7 @@ async fn the_supplier_file_names_overdue_purchase_orders_and_what_is_left_out() 
             (
                 "/v1/procurement/order-purchase-orders",
                 procurement,
-                purchase_orders(),
+                orders.clone(),
             ),
             (
                 "/v1/procurement/supplier-invoices",
