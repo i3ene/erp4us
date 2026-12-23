@@ -3138,6 +3138,13 @@ components:
         - sales-quotations.lines
         description: sales.quotation.read
       - enum:
+        - sales-calculations
+        description: sales.calculation.read
+      - enum:
+        - delivered-units
+        - service-cases
+        description: inventory.instance.read
+      - enum:
         - sales-invoices
         description: sales.invoice.read
       - enum:
@@ -3178,7 +3185,16 @@ components:
         description: inventory.kanban.read
       - enum:
         - bom-revisions
+        - build-builds
+        - build-parts
         description: manufacturing.plan.read
+      - enum:
+        - build-recent
+        - stock-run-used
+        description: manufacturing.stock-run.read
+      - enum:
+        - manufacturing.assembly-orders
+        description: manufacturing.assembly-order.read
       - enum:
         - documents
         description: documents.document.read and documents.directory.read
