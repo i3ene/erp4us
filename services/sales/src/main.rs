@@ -16,6 +16,7 @@ mod stage;
 mod store;
 mod tags;
 mod timeline;
+mod working_time;
 
 use axum::{
     Json, Router,
@@ -379,6 +380,7 @@ async fn serve() -> io::Result<()> {
         )
         .route("/v1/sales/orders/{id}/confirmation", post(confirm))
         .merge(order::router())
+        .merge(working_time::router())
         .merge(invoice::router())
         .merge(invoice_export::router())
         .merge(assistant_tools::router())

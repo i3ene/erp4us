@@ -64,8 +64,8 @@ def master(path, body=None, subject=STEWARD, **options):
     return call(path, body, origin=MASTER_DATA, subject=subject, **options)
 
 
-def sales(path, body=None, subject=SELLER):
-    return call(path, body, origin=SALES, subject=subject)
+def sales(path, body=None, subject=SELLER, **options):
+    return call(path, body, origin=SALES, subject=subject, **options)
 
 
 def document(path, subject=SELLER):
@@ -563,6 +563,26 @@ def main():
     assert all(line["open"] == each(0) for line in shipped["fulfillment"]["lines"]), shipped
     assert shipped["fulfillment"]["services"] == [
         {"line_id": service_line, "ordered": hours("2.5"), "status": "open"}], shipped
+
+    # Who worked how long on it is written down on the order; a wrong entry can be taken back.
+    time_path = f"{ORDERS}/{order['id']}/working-time"
+    work = {"id": str(uuid4()), "line_id": service_line, "hours": hours("3.25"),
+            "worked_on": date.today().isoformat(), "note": "Commissioning"}
+    assert sales(time_path, work, subject=SHIPPER)[0] == 403
+    assert sales(time_path, work | {"hours": hours("25")})[0] == 422
+    assert sales(time_path, work | {"line_id": str(uuid4())})[0] == 404
+    status, _, entry = sales(time_path, work)
+    assert status == 201 and entry.items() >= work.items() and entry["worked_by"], (status, entry)
+    assert sales(time_path, work)[0::2] == (200, entry)
+    assert sales(time_path, work | {"hours": hours("4")})[0] == 409
+    wrong = {"id": str(uuid4()), "line_id": machine_line, "hours": hours("8"), "worked_on": work["worked_on"]}
+    assert sales(time_path, wrong)[0] == 201
+    assert sales(time_path)[2]["total"] == hours("11.25")
+    for _ in range(2):
+        assert sales(f"{time_path}/{wrong['id']}", method="DELETE")[0] == 204
+    status, _, worked = sales(time_path)
+    assert status == 200 and worked == {
+        "total": hours("3.25"), "lines": [{"line_id": service_line, "hours": hours("3.25")}], "items": [entry]}, worked
 
     # Commissioning on site is done: the seller marks the service line done, once.
     done_path = f"{ORDERS}/{order['id']}/service-lines/{service_line}/done"
