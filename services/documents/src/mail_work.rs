@@ -1025,12 +1025,25 @@ async fn hand_over_invoices(app: &App, mailbox: &Mailbox, intake: &Intake) {
                 }
                 _ => Delivered::Unreachable,
             };
-            record_handoff(app, &mail, handoff, delivered).await;
+            record_handoff(app, &mail.id, handoff, delivered).await;
         }
     }
 }
 
-async fn record_handoff(app: &App, mail: &MailRecord, handoff: &Handoff, delivered: Delivered) {
+/// Writes what came of a hand-over on the mail as it is now: the hand-over takes a while, and a
+/// person or another attachment may have changed the mail meanwhile. A change in this very moment
+/// wins; the hand-over stays pending and the next poll gets the same answer again.
+async fn record_handoff(app: &App, id: &str, handoff: &Handoff, delivered: Delivered) {
+    let read = app
+        .mail
+        .messages
+        .find_one(doc! { "_id": id })
+        .projection(crate::mail_search::without_search())
+        .await;
+    let Ok(Some(mail)) = read else {
+        tracing::warn!("The hand-off state of a mail could not be written");
+        return;
+    };
     let attempts = handoff.attempts + 1;
     let index = handoff.attachment_index;
     let (state, invoice, detail) = match delivered {
@@ -1057,7 +1070,10 @@ async fn record_handoff(app: &App, mail: &MailRecord, handoff: &Handoff, deliver
         entry.supplier_invoice_id = invoice;
         entry.detail = detail.clone();
     }
-    let mut set = doc! { "handoffs": stored(&after.handoffs).unwrap_or(Bson::Null) };
+    let mut set = doc! {
+        "handoffs": stored(&after.handoffs).unwrap_or(Bson::Null),
+        "updated_at": DateTime::now(),
+    };
     let mut push = Document::new();
     if let Some(invoice) = invoice {
         mail_match::add(
@@ -1110,7 +1126,7 @@ async fn record_handoff(app: &App, mail: &MailRecord, handoff: &Handoff, deliver
     if app
         .mail
         .messages
-        .update_one(doc! { "_id": &mail.id, "handoffs": { "$elemMatch": { "attachment_index": index, "state": "pending" } } }, update)
+        .update_one(doc! { "_id": id, "updated_at": mail.updated_at }, update)
         .await
         .is_err()
     {
