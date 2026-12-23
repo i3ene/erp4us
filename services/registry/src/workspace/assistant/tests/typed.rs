@@ -798,7 +798,7 @@ async fn open_items() -> Mock {
             SALES_OPEN,
             200,
             json!({"items": [open_item(INVOICE_ID, "INV-00000012", "Synthetic Customer",
-                                       "2026-11-30", 19, "overdue")]}),
+                                       "2026-11-30", 1, "overdue")]}),
         ),
         (
             SUPPLIER_OPEN,
@@ -833,7 +833,7 @@ async fn what_is_overdue_reads_both_sides_the_caller_may_read() {
     assert_eq!(
         answer["answer"],
         "Overdue customer invoices: 1. INV-00000012 (Synthetic Customer, EUR 595.00, due \
-         2026-11-30, 19 days overdue). Supplier invoices overdue or due within 7 days: 1. R-77 \
+         2026-11-30, 1 day overdue). Supplier invoices overdue or due within 7 days: 1. R-77 \
          (Synthetic Supplier, EUR 595.00, due 2026-12-01)."
     );
     assert_eq!(
