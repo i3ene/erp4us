@@ -19,7 +19,7 @@ pub(crate) mod http;
 use crate::warehouse::journal;
 use crate::{
     order_receipt::{
-        ArticleVersion, MAX_PIECES, MAX_WAITING, Waiting, delivery_dates, priority, row_ids, share,
+        ArticleVersion, MAX_PIECES, Waiting, delivery_dates, priority, row_ids, share,
         stock::{Hold, Pool},
         waiting_filter,
     },
@@ -273,9 +273,7 @@ impl Stock {
             None => balances.find_one(doc! {"_id": &key}).await?,
         };
         let reservations = preview::reservations(db);
-        let query = reservations
-            .find(waiting_filter(&key, false))
-            .limit(MAX_WAITING);
+        let query = reservations.find(waiting_filter(&key, false));
         let rows: Vec<Document> = match session.as_mut() {
             Some(session) => {
                 query

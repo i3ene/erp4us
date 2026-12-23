@@ -613,7 +613,6 @@ async fn unstocked(
             "outstanding": {"$gt": 0},
         })
         .projection(doc! {"stock": 1})
-        .limit(500)
         .await?
         .try_collect()
         .await?;
@@ -624,7 +623,6 @@ async fn unstocked(
             "lines.stock.catalogSku": sku,
             "state": "open",
         })
-        .limit(200)
         .await?
         .try_collect()
         .await?;
@@ -739,7 +737,6 @@ async fn warehouse_stock(
     };
     let rows: Vec<Document> = preview::reservations(db)
         .find(waiting_filter(stock, false))
-        .limit(500)
         .await?
         .try_collect()
         .await?;
@@ -811,7 +808,6 @@ async fn warehouse_stock(
             "lines.stock": stock,
             "state": "open",
         })
-        .limit(200)
         .await?
         .try_collect()
         .await?;

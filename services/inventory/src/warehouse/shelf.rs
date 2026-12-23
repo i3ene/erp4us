@@ -320,7 +320,6 @@ pub(crate) async fn of_warehouse(
     });
     let mut cursor = store::balances(db)
         .find(filter)
-        .limit(2000)
         .session(&mut session)
         .await?;
     while let Some(row) = cursor.next(&mut session).await {
