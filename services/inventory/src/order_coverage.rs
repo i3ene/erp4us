@@ -22,8 +22,6 @@ use uuid::Uuid;
 pub(crate) const PATH: &str = "/v1/inventory/sales-orders/{order_id}/stock-coverage";
 const READ: &str = "inventory.reservation.read";
 const DB_TIME: Duration = Duration::from_secs(3);
-/// Sales orders have at most 25 lines; removed lines stay as released rows.
-const MAX_ROWS: i64 = 200;
 
 #[derive(Debug, PartialEq, Serialize)]
 pub(crate) struct Coverage {
@@ -166,8 +164,7 @@ pub(crate) async fn get(
             "_id.orderId": order_id.to_string(),
             "sourceEventId": {"$exists": true},
         })
-        .sort(doc! {"createdAt": 1, "_id.lineId": 1})
-        .limit(MAX_ROWS)
+        .sort(doc! {"createdAt": 1, "stock.catalogSku": 1, "_id.lineId": 1})
         .max_time(DB_TIME)
         .await
         .map_err(unavailable)?
@@ -193,7 +190,20 @@ pub(crate) async fn get(
     .await
     .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
     .map_err(unavailable)?;
-    let balances = state.db.collection::<Document>("balances");
+    let stocks: Vec<&Document> = rows
+        .iter()
+        .filter_map(|row| row.get_document("stock").ok())
+        .collect();
+    let balances: Vec<Document> = state
+        .db
+        .collection("balances")
+        .find(doc! {"_id": {"$in": stocks}})
+        .max_time(DB_TIME)
+        .await
+        .map_err(unavailable)?
+        .try_collect()
+        .await
+        .map_err(unavailable)?;
     let mut lines = Vec::with_capacity(rows.len());
     for row in &rows {
         if row.contains_key("cancellation") {
@@ -208,13 +218,9 @@ pub(crate) async fn get(
             return Err(StatusCode::SERVICE_UNAVAILABLE);
         }
         let balance = balances
-            .find_one(doc! {"_id": stock})
-            .max_time(DB_TIME)
-            .await
-            .map_err(unavailable)?;
-        if let Some(mut line) =
-            line(row, balance.as_ref()).map_err(|()| StatusCode::SERVICE_UNAVAILABLE)?
-        {
+            .iter()
+            .find(|balance| balance.get_document("_id") == Ok(stock));
+        if let Some(mut line) = line(row, balance).map_err(|()| StatusCode::SERVICE_UNAVAILABLE)? {
             if let Some(n) = assembling.open.get(&line.line_id).filter(|n| **n > 0) {
                 line.in_assembly = Some(pieces(*n).ok_or(StatusCode::SERVICE_UNAVAILABLE)?);
             }

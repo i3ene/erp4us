@@ -440,6 +440,8 @@ def main():
     assert status == 200 and [item["id"] for item in listed["items"]] == [assembly_id], listed
 
     # 4. What is missing: the machine is assembled, not bought; its parts are needed for the order.
+    components = [line["sku"] for line in in_coverage(order_id) if line.get("assembly_order_id")]
+    assert components == [FILTER, FRAME], components
     parts = availability(order_id)
     assert parts[MACHINE]["in_assembly"] == each(2) and parts[MACHINE]["missing"] == each(0), parts
     filters_missing = max(0, 8 - start[FILTER]["available"])
