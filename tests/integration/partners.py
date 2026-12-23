@@ -143,7 +143,7 @@ def check_merge(register, reader):
 
     stem = uuid4().hex[:12].upper()
     kept = register({"code": f"MK-{stem}", "name": "Merge Keep", "roles": ["customer"]})[2]
-    duplicate = register({"code": f"MD-{stem}", "name": "Merge Keep", "roles": ["customer"]})[2]
+    duplicate = register({"code": f"MD-{stem}", "name": "Merge Keep", "roles": ["customer", "supplier"]})[2]
     pair = {"duplicate_id": duplicate["id"], "kept_id": kept["id"]}
     assert merge(pair, bearer=reader)[0] == 403
     assert merge({**pair, "kept_id": duplicate["id"]})[0] == 422
@@ -153,8 +153,10 @@ def check_merge(register, reader):
     assert merge(pair)[2]["replayed"] is True
     assert merge({"duplicate_id": kept["id"], "kept_id": duplicate["id"]})[0] == 422
     assert request(f"/v1/partners/{duplicate['id']}")[2]["merged_into"]["code"] == kept["code"]
-    assert request(f"/v1/partners/{kept['id']}")[2]["merged"] == [
-        {"id": duplicate["id"], "code": duplicate["code"], "name": duplicate["name"]}]
+    saved = request(f"/v1/partners/{kept['id']}")[2]
+    assert saved["merged"] == [{"id": duplicate["id"], "code": duplicate["code"], "name": duplicate["name"]}]
+    # The kept partner stays findable as what the duplicate was.
+    assert (saved["roles"], saved["revision"]) == (["customer", "supplier"], 2)
     page = request(f"/v1/partners?role=customer&after=MD-{stem[:-1]}&limit=50")[2]
     assert all(item["id"] != duplicate["id"] for item in page["items"])
 
