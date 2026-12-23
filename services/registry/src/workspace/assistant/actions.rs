@@ -434,6 +434,8 @@ pub(super) enum Command {
     CompanyAddress(Address),
     /// "Servicefall PK-2026-0007: Förderband bleibt stehen".
     ServiceCase(Reported),
+    /// "Use this logo", with the picture the person attached.
+    CompanyLogo(Option<Attached>),
 }
 
 impl Command {
@@ -460,8 +462,8 @@ impl Command {
             Self::Partner { .. } => Kind::PartnerRegistration,
             Self::Like(_) | Self::Inquiry(_) => Kind::SalesQuotation,
             Self::Tagging { .. } => Kind::RecordTagging,
-            Self::CompanyAddress(_) => Kind::CompanyProfile,
             Self::ServiceCase(_) => Kind::ServiceCase,
+            Self::CompanyAddress(_) | Self::CompanyLogo(_) => Kind::CompanyProfile,
         }
     }
 }
@@ -1322,6 +1324,7 @@ pub(super) async fn prepare(command: Command, run: &mut Run<'_>) -> Result<(), S
         Command::Tagging { role, subject, tag } => tagging::prepare(run, role, subject, tag).await,
         Command::CompanyAddress(address) => company::prepare(run, address).await,
         Command::ServiceCase(reported) => service_case::prepare(run, reported).await,
+        Command::CompanyLogo(attached) => company::prepare_logo(run, attached).await,
     }
 }
 

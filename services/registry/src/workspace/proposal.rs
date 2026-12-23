@@ -569,8 +569,8 @@ fn created_id(created: &Value) -> Option<Uuid> {
         .and_then(|id| Uuid::try_parse(id).ok())
 }
 
-/// The uploaded document a new Article, partner, quotation or purchase order was made from, and the new record as a
-/// reference: filing a file from the inbox there.
+/// The uploaded document a new Article, partner, quotation or purchase order was made from, or the company's new
+/// logo, and that record as a reference: filing a file from the inbox there.
 fn document_record(command: &Prepared, created: &Value) -> Option<(Uuid, Value)> {
     use super::assistant::Kind;
     let kind = match command.kind {
@@ -578,6 +578,7 @@ fn document_record(command: &Prepared, created: &Value) -> Option<(Uuid, Value)>
         Kind::PartnerRegistration => "partner",
         Kind::SalesQuotation => "sales-quotation",
         Kind::StockPurchaseOrder => "order-purchase-order",
+        Kind::CompanyProfile => "company-profile",
         _ => return None,
     };
     if command.details["source"]["kind"].as_str() != Some("document") {
@@ -766,6 +767,7 @@ pub(super) async fn confirm(
                 | super::assistant::Kind::PartnerRegistration
                 | super::assistant::Kind::SalesQuotation
                 | super::assistant::Kind::StockPurchaseOrder
+                | super::assistant::Kind::CompanyProfile
         )
     {
         incomplete = follow_up(&workspace, &command, &delivered.body, scope, &bearer).await;

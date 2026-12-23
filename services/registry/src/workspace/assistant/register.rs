@@ -11,7 +11,7 @@
 //! duplicate is noticed before it exists. Nothing is written until the person confirms.
 use super::{
     actions::{self, Command, Item, Kind, Party, Prepared, Wanted},
-    offer,
+    company, offer,
     process::{Language, Run, text},
     tools::{Outcome, Tool},
 };
@@ -35,6 +35,8 @@ pub(in crate::workspace) struct Attached {
     pub(in crate::workspace) text: String,
     /// The mail address the text came from, if it came by mail.
     pub(in crate::workspace) sender: Option<String>,
+    /// The version of an uploaded file that can be a logo: a PNG, JPEG or SVG picture.
+    pub(in crate::workspace) picture: Option<u64>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -342,6 +344,9 @@ pub(in crate::workspace) fn from_attached(
     question: &str,
     attached: Attached,
 ) -> (Command, Language) {
+    if let Some(language) = company::asks_for_logo(question) {
+        return (Command::CompanyLogo(Some(attached)), language);
+    }
     let lower = question.to_lowercase();
     // "Lege Artikel SM-48 Servomotor an" with a picture: the words name it, the file adds to it.
     match recognize(question.trim(), lower.trim()) {
@@ -1587,6 +1592,12 @@ pub(in crate::workspace) async fn read_document(
         file_name: text(&found["file_name"]).unwrap_or_default().to_owned(),
         text: found["text"].as_str().unwrap_or_default().to_owned(),
         sender: None,
+        picture: matches!(
+            found["media_type"].as_str(),
+            Some("image/png" | "image/jpeg" | "image/svg+xml")
+        )
+        .then(|| found["version"].as_u64())
+        .flatten(),
     }))
 }
 
@@ -1670,6 +1681,7 @@ pub(in crate::workspace) async fn read_request(
                     .to_owned(),
                 text: attachment["text"].as_str().unwrap_or_default().to_owned(),
                 sender: sender.clone(),
+                picture: None,
             }
         })
         // A supplier's offer forwarded as the mail itself.
@@ -1679,6 +1691,7 @@ pub(in crate::workspace) async fn read_request(
                 file_name: "E-Mail".to_owned(),
                 text: offer.to_owned(),
                 sender: sender.clone(),
+                picture: None,
             })
         });
     Ok(Some(MailRequest {
@@ -1738,6 +1751,7 @@ mod tests {
             file_name: "anfrage.txt".into(),
             text: text.into(),
             sender: None,
+            picture: None,
         };
         let letter = "Beispiel Maschinen AG\nAn Muster GmbH\n\nAnfrage\nBitte senden Sie uns ein Angebot für:\n5 x NM-1000\n";
         assert_eq!(

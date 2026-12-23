@@ -341,6 +341,97 @@ async fn a_new_company_address_is_saved_with_the_rest_of_the_profile() {
 }
 
 #[tokio::test]
+async fn an_uploaded_picture_becomes_the_company_logo_and_is_filed_there() {
+    const PROFILE: &str = "/v1/company-profile";
+    let details = json!({
+        "legal_name": "Example Machines GmbH", "contact_lines": ["info@example.test"],
+        "address": {"street": "Beispielweg 12", "postal_code": "70173",
+                    "city": "Stuttgart", "country": "DE"},
+    });
+    let mut stored = details.clone();
+    stored["id"] = json!(NEW_ID);
+    stored["revision"] = json!(3);
+    stored["updated_at"] = json!("2026-12-01T08:00:00Z");
+    stored["updated_by"] = json!(NEW_ID);
+    let file = format!("/v1/documents/{DOCUMENT_ID}");
+    let owner = serve(move |seen| {
+        let (method, path) = (seen.method.as_str(), seen.path.as_str());
+        match (method, path.strip_prefix(&file)) {
+            ("GET", Some("/text")) => Reply::json(
+                200,
+                &json!({"document_id": DOCUMENT_ID, "version": 2, "title": "logo",
+                        "file_name": "logo.png", "media_type": "image/png", "text": null,
+                        "truncated": false}),
+            ),
+            ("GET", Some("")) => Reply::json(200, &json!({"revision": 4})),
+            ("POST", Some("/links")) => Reply::json(200, &json!({})),
+            ("GET" | "PUT", None) if path == PROFILE => Reply::json(200, &stored),
+            _ => Reply::json(404, &json!({})),
+        }
+    })
+    .await;
+    let config = json!({"master_data": owner.addr, "inventory": owner.addr,
+                        "documents": owner.addr});
+    let gateway = Gateway::start_with_config(
+        &[
+            "master-data.company-profile.read",
+            "master-data.company-profile.write",
+        ],
+        config,
+        None,
+    )
+    .await;
+    let mut goal =
+        json!({"text": "Das ist unser neues Logo", "mode": "assistant_v1", "allow_model": false});
+    let (status, body) = gateway.send(TENANT, &goal).await;
+    assert_eq!(status, 200, "{body}");
+    assert!(body.get("proposal").is_none(), "{body}");
+    assert_eq!(
+        body["answer"],
+        "Häng das Logo als PNG-, JPEG- oder SVG-Datei an und frag noch einmal."
+    );
+
+    goal["document_id"] = json!(DOCUMENT_ID);
+    let (status, body) = gateway.send(TENANT, &goal).await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(
+        body["answer"],
+        "logo.png als Firmenlogo verwenden. Neue Belege zeigen das neue Logo; der Rest des \
+         Firmenprofils bleibt."
+    );
+    let mut wanted = details;
+    wanted["expected_revision"] = json!(3);
+    wanted["logo"] = json!({"document_id": DOCUMENT_ID, "version": 2});
+    assert_eq!(body["proposal"]["request"]["body"], wanted);
+    assert!(owner.requests().iter().all(|seen| seen.method == "GET"));
+
+    let (status, body) = confirm(&gateway, body["proposal"]["confirm"].as_str().unwrap()).await;
+    assert_eq!(status, 200, "{body}");
+    let sent: Vec<_> = owner
+        .requests()
+        .into_iter()
+        .filter(|seen| seen.method != "GET")
+        .map(|seen| {
+            (
+                seen.path,
+                serde_json::from_str::<Value>(&seen.body).unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        sent,
+        [
+            (PROFILE.to_owned(), wanted),
+            (
+                format!("/v1/documents/{DOCUMENT_ID}/links"),
+                json!({"expected_revision": 4,
+                       "reference": {"kind": "company-profile", "id": NEW_ID}}),
+            ),
+        ]
+    );
+}
+
+#[tokio::test]
 async fn an_inquiry_of_an_unknown_company_becomes_a_draft_without_a_customer() {
     let owner = serve(|seen| {
         let (status, answer) = match (seen.method.as_str(), seen.path.as_str()) {
