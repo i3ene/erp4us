@@ -23,7 +23,8 @@ const MAX_ASSEMBLABLE_BYTES: usize = 128 * 1024;
 const ASSEMBLABLE_PAGE: usize = 50;
 /// A structure has at most 1024 elements.
 const MAX_STRUCTURE_BYTES: usize = 2 * 1024 * 1024;
-const MAX_COVERAGE_BYTES: usize = 256 * 1024;
+/// An order of 50 lines with 100 assembled parts each stays below.
+const MAX_COVERAGE_BYTES: usize = 4 * 1024 * 1024;
 /// Up to 10 warehouses with 500 waiting lines and 500 purchase order lines each.
 const MAX_ARTICLE_STOCK_BYTES: usize = 4 * 1024 * 1024;
 const PARALLEL_LOOKUPS: usize = 8;

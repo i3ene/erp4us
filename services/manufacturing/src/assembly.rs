@@ -43,7 +43,7 @@ const SCHEMA: i32 = 1;
 const MAX_PIECES: u32 = 1_000_000;
 const MAX_SERIAL_NUMBERS: usize = 200;
 const PAGE: i64 = 50;
-const INVENTORY_LIMIT: usize = 256 * 1024;
+const INVENTORY_LIMIT: usize = 4 * 1024 * 1024;
 /// A BOM has at most this many direct components.
 const MAX_MISSING: usize = 100;
 

@@ -1075,7 +1075,7 @@ paths:
         confirmed Sales order: what it still needs (shipped quantities are no longer needed),
         what is reserved for it and what is still outstanding, next to the warehouse stock of
         its article (physical stock where the pool tracks it, and free stock). Lines released
-        by an order change or cancellation and fully shipped lines are left out. Procurement reads this to show what is missing for the order. in_assembly counts pieces open assembly orders build for the line; components reserved for an assembly order appear as their own lines with assembly_order_id. A read only.
+        by an order change or cancellation and fully shipped lines are left out. Procurement reads this to show what is missing for the order. in_assembly counts pieces open assembly orders build for the line; components reserved for an assembly order appear as their own lines with assembly_order_id. Lines added together are sorted by SKU. A read only.
       parameters:
         - { in: header, name: X-Nabs-Tenant, required: true, schema: { type: string, format: uuid } }
         - { in: header, name: X-Nabs-Organization, required: true, schema: { type: string, format: uuid } }
