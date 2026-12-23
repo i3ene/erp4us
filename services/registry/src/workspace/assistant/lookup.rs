@@ -7,7 +7,7 @@
 //! only those in stock.
 use super::{
     Answer, Grounding, Step, Usage, amount, export, invoices, partner,
-    process::{Language, de_date},
+    process::{Language, de_date, one_period},
     records, stage, stock,
     tools::{self, Outcome, compact},
     typed::{self, Offered},
@@ -432,6 +432,7 @@ const FIXED: &[(&str, Question, Language)] = &[
         Question::TopCustomers,
         Language::German,
     ),
+    ("top-kunden", Question::TopCustomers, Language::German),
     (
         "who are our top customers",
         Question::TopCustomers,
@@ -447,6 +448,7 @@ const FIXED: &[(&str, Question, Language)] = &[
         Question::TopCustomers,
         Language::English,
     ),
+    ("top customers", Question::TopCustomers, Language::English),
     (
         "wie viele benutzer haben wir",
         Question::Users,
@@ -1530,7 +1532,7 @@ pub(in crate::workspace) async fn answer(
                 let items: Vec<String> = table
                     .rows
                     .iter()
-                    .map(|row| format!("{} ({})", label(row), quantity(&row["on_hand"])))
+                    .map(|row| format!("{} ({})", label(row), pieces(&row["on_hand"], english)))
                     .collect();
                 pick(
                     english,
@@ -1641,12 +1643,13 @@ pub(in crate::workspace) async fn answer(
                     (_, false) => "fällig am",
                 };
                 let field = |key: &str| row.get(key).and_then(Value::as_str).unwrap_or("?");
+                let due = field("due_date");
                 text.push_str(&format!(
                     " {} · {}: {}, {hint} {}.",
                     field("invoice_number"),
                     field("customer"),
                     money(row.get("remaining").unwrap_or(&Value::Null), english),
-                    field("due_date")
+                    pick(english, due.to_owned(), de_date(due))
                 ));
             }
             if table.total > 5 {
@@ -1757,7 +1760,7 @@ pub(in crate::workspace) async fn answer(
         Vec::new()
     };
     Ok(Ok(Answer {
-        answer: Some(text),
+        answer: Some(one_period(text)),
         grounding: Grounding::Verified,
         sources,
         steps: run.steps,
@@ -2432,10 +2435,11 @@ fn arrivals(table: &Table, dated: bool, english: bool) -> String {
             let mut item = format!(
                 "{}: {} {from} {supplier}",
                 label(row),
-                quantity(&row["open_quantity"])
+                pieces(&row["open_quantity"], english)
             );
             if dated {
                 let due = row.get("due_date").and_then(Value::as_str).unwrap_or("?");
+                let due = pick(english, due.to_owned(), de_date(due));
                 item.push_str(&format!(" {on} {due}"));
                 if row.get("date_basis").and_then(Value::as_str) == Some("confirmed") {
                     item.push_str(&format!(" ({confirmed})"));
@@ -2781,6 +2785,11 @@ mod tests {
             asked("Who are our top customers?"),
             Some((Question::TopCustomers, English))
         );
+        assert_eq!(
+            asked("Top customers"),
+            Some((Question::TopCustomers, English))
+        );
+        assert_eq!(asked("Top-Kunden"), Some((Question::TopCustomers, German)));
         assert_eq!(
             asked("Wie viele Benutzer haben wir?"),
             Some((Question::Users, German))
