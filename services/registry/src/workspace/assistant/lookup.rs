@@ -1368,21 +1368,17 @@ pub(in crate::workspace) async fn answer(
                     format!("Keine freigegebene Stückliste enthält {sku}."),
                 )
             } else {
-                let contain = if table.rows.len() == 1 {
-                    "article contains"
+                let count = articles(&table).len();
+                let (contain, enthalten) = if count == 1 {
+                    ("article contains", "enthält")
                 } else {
-                    "articles contain"
+                    ("articles contain", "enthalten")
                 };
                 pick(
                     english,
+                    format!("{count} {contain} {sku}: {}.", list(&table, english)),
                     format!(
-                        "{} {contain} {sku}: {}.",
-                        table.rows.len(),
-                        list(&table, english)
-                    ),
-                    format!(
-                        "{} Artikel enthalten {sku}: {}.",
-                        table.rows.len(),
+                        "{count} Artikel {enthalten} {sku}: {}.",
                         list(&table, english)
                     ),
                 )
@@ -2416,11 +2412,23 @@ fn label(row: &Map<String, Value>) -> String {
     }
 }
 
-/// The first rows by label, and how many more there are.
+/// The rows by label, an article with several revisions once.
+fn articles(table: &Table) -> Vec<String> {
+    let mut items: Vec<String> = Vec::new();
+    for item in table.rows.iter().map(label) {
+        if !items.contains(&item) {
+            items.push(item);
+        }
+    }
+    items
+}
+
+/// The first articles, and how many more there are.
 fn list(table: &Table, english: bool) -> String {
     const SHOWN: usize = 10;
-    let mut items: Vec<String> = table.rows.iter().take(SHOWN).map(label).collect();
-    let more = table.rows.len().saturating_sub(SHOWN);
+    let mut items = articles(table);
+    let more = items.len().saturating_sub(SHOWN);
+    items.truncate(SHOWN);
     if more > 0 {
         items.push(pick(
             english,

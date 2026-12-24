@@ -339,6 +339,11 @@ async fn owners() -> Mock {
                 json!({"used": each("5"), "capacity": each("10")}),
                 json!({"status": "No capacity set"}),
             ],
+            // Two revisions of one machine.
+            "bom_where_used" if arguments["sku"] == "NM-FRAME" => vec![
+                article("NM-1000", "Machine NM", "1500.00"),
+                article("NM-1000", "Machine NM", "1500.00"),
+            ],
             "bom_where_used" => vec![
                 article("NM-1000", "Machine NM", "1500.00"),
                 article("NM-2000", "Machine NM2", "1200.00"),
@@ -582,6 +587,12 @@ async fn the_done_when_questions_are_answered_and_followed_up_without_a_model() 
     assert_eq!(
         result["query"]["arguments"],
         json!({"sku": "NM2-AUT-00003"})
+    );
+
+    let revisions = ask(&gateway, "Wo wird NM-FRAME verwendet?", None).await;
+    assert_eq!(
+        revisions["answer"], "1 Artikel enthält NM-FRAME: NM-1000 Machine NM.",
+        "{revisions}"
     );
 
     let cheapest = ask(&gateway, "welcher ist der billigste?", Some(SESSION)).await;
