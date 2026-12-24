@@ -1,3 +1,4 @@
+use super::assistant::Language;
 use super::quote::{self, Commercial, Quantity};
 use serde::{Deserialize, Serialize};
 
@@ -350,6 +351,25 @@ const ARTICLE_LOOKUP: &[&str] = &[
     "show product",
     "zeige produkt",
 ];
+
+/// "Help" or "What can you do?", in the language it is asked in.
+pub(super) fn help(question: &str) -> Option<Language> {
+    match question
+        .trim_end_matches(['?', '!', '.', ' '])
+        .to_lowercase()
+        .as_str()
+    {
+        "hilfe"
+        | "was kannst du"
+        | "was kannst du alles"
+        | "was kann ich fragen"
+        | "was kann ich dich fragen" => Some(Language::German),
+        "help" | "what can you do" | "what can i ask" | "what can i ask you" => {
+            Some(Language::English)
+        }
+        _ => None,
+    }
+}
 
 fn after_prefix<'a>(text: &'a str, prefixes: &[&str]) -> Option<&'a str> {
     prefixes.iter().find_map(|prefix| {

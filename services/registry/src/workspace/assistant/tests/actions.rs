@@ -1229,6 +1229,30 @@ async fn a_fixed_quotation_sentence_prepares_what_the_model_proposes() {
 }
 
 #[tokio::test]
+async fn help_names_sentences_the_person_may_use() {
+    let owner = owners(Arc::default()).await;
+    let gateway = Gateway::start_with_config(&WRITERS, config(&owner, None), None).await;
+    for (question, message, example) in [
+        (
+            "Hilfe",
+            "Ich beantworte Fragen zu den Daten der Firma und bereite Arbeit vor, die du bestätigst.",
+            "Auftrag 42 versenden",
+        ),
+        (
+            "What can you do?",
+            "I answer questions about the company's data and prepare work for you to confirm.",
+            "Ship order 42",
+        ),
+    ] {
+        let (status, body) = gateway.ask(question).await;
+        assert_eq!(status, 200, "{body}");
+        assert_eq!(body["message"], message, "{body}");
+        let examples = body["examples"].as_array().unwrap();
+        assert!(examples.iter().any(|named| named == example), "{body}");
+    }
+}
+
+#[tokio::test]
 async fn without_a_model_free_phrasing_is_answered_with_the_fixed_sentences() {
     let owner = owners(Arc::default()).await;
     let gateway = Gateway::start_with_config(&WRITERS, config(&owner, None), None).await;

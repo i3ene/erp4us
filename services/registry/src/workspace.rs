@@ -213,6 +213,34 @@ fn clarify_assistant(
     })
 }
 
+/// "Help": what the assistant does, with sentences this person may use.
+fn help(
+    workspace: &Workspace,
+    grants: &Grants,
+    typed: &[assistant::Offered],
+    language: assistant::Language,
+) -> Json<ResultBody> {
+    let mut examples = assistant::lookup_examples(typed, "today overdue", language);
+    examples.extend(assistant::command_forms(
+        &grants.catalog,
+        &workspace.owners,
+        language,
+    ));
+    Json(ResultBody::Clarification {
+        reason: Clarification::Unsupported,
+        message: Some(match language {
+            assistant::Language::German => {
+                "Ich beantworte Fragen zu den Daten der Firma und bereite Arbeit vor, die du bestätigst."
+            }
+            assistant::Language::English => {
+                "I answer questions about the company's data and prepare work for you to confirm."
+            }
+        }),
+        capabilities: assistant::capabilities(typed),
+        examples,
+    })
+}
+
 /// No model understands free phrasing here: name the fixed command sentences this person
 /// may use, then related exact questions.
 fn without_model(
@@ -673,6 +701,10 @@ async fn answer_goal(
             assistant::from_mail::prepare(from, &workspace.owners, &grants, &bearer).await?;
         workspace.propose(grants.scope, &mut answer)?;
         return Ok(answered(Source::Deterministic, answer, language));
+    }
+    if assistant_mode && let Some(asked) = intent::help(question) {
+        let typed = typed_tools(&workspace, &grants, &bearer).await;
+        return Ok(help(&workspace, &grants, &typed, asked));
     }
     // Questions an owner's typed tool answers exactly, and follow-ups on the last result,
     // need no model.
