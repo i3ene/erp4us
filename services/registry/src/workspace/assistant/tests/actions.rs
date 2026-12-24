@@ -1267,6 +1267,7 @@ async fn without_a_model_free_phrasing_is_answered_with_the_fixed_sentences() {
             "Quotation customer Example Ltd: 2× NM-1000",
             "Order from quotation SQ-00000012",
             "Order missing parts for order 42",
+            "Order 5 NM-1000 from Example Ltd",
             "Goods receipt PO-00000007",
             "Ship order 42",
         ]),
@@ -1280,7 +1281,7 @@ async fn without_a_model_free_phrasing_is_answered_with_the_fixed_sentences() {
         body["examples"][0], "Angebot Kunde Beispiel GmbH: 2× NM-1000",
         "{body}"
     );
-    assert_eq!(body["examples"][4], "Auftrag 42 versenden");
+    assert_eq!(body["examples"][5], "Auftrag 42 versenden");
 
     // Only the sentences this person may use are named.
     let gateway = Gateway::start_with_config(

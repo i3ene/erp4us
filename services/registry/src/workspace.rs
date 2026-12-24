@@ -241,8 +241,8 @@ fn help(
     })
 }
 
-/// No model understands free phrasing here: name the fixed command sentences this person
-/// may use, then related exact questions.
+/// No model understands free phrasing here: name related exact questions, then the fixed
+/// command sentences this person may use.
 fn without_model(
     workspace: &Workspace,
     grants: &Grants,
@@ -250,8 +250,12 @@ fn without_model(
     question: &str,
     language: assistant::Language,
 ) -> Json<ResultBody> {
-    let mut examples = assistant::command_forms(&grants.catalog, &workspace.owners, language);
-    examples.extend(assistant::lookup_examples(typed, question, language));
+    let mut examples = assistant::lookup_examples(typed, question, language);
+    examples.extend(assistant::command_forms(
+        &grants.catalog,
+        &workspace.owners,
+        language,
+    ));
     Json(ResultBody::Clarification {
         reason: Clarification::ModelDisabled,
         message: None,

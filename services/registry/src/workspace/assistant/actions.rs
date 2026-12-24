@@ -1081,6 +1081,11 @@ const FORMS: &[(Kind, &str, &str)] = &[
         "Order missing parts for order 42",
     ),
     (
+        Kind::StockPurchaseOrder,
+        "Bestelle 5 NM-1000 bei Beispiel GmbH",
+        "Order 5 NM-1000 from Example Ltd",
+    ),
+    (
         Kind::GoodsReceipt,
         "Wareneingang PO-00000007",
         "Goods receipt PO-00000007",
