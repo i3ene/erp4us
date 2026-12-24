@@ -29,10 +29,10 @@ pub(super) fn spec() -> Spec {
             Param::new(
                 "partner",
                 ParamType::Text,
-                "The customer's or supplier's code, e.g. K-10002",
+                "The customer's or supplier's code, e.g. K-10002, or its name",
             )
             .required()
-            .maximum(32),
+            .maximum(120),
         ],
         columns: vec![
             Column::new("fact", "Fact", ColumnType::Text),
@@ -59,7 +59,8 @@ fn row(value: Value) -> Map<String, Value> {
     }
 }
 
-/// The partner file of the partner with exactly this code, as rows.
+/// The partner file of the partner with this code or name, as rows. Several with that name are
+/// named instead.
 pub(super) async fn run(
     spec: &Spec,
     arguments: Map<String, Value>,
@@ -67,12 +68,11 @@ pub(super) async fn run(
     owners: &Owners,
     bearer: &HeaderValue,
 ) -> Result<Table, StatusCode> {
-    let code = arguments
+    let asked = arguments
         .get("partner")
         .and_then(Value::as_str)
-        .unwrap_or_default()
-        .to_uppercase();
-    let query: String = form_urlencoded::byte_serialize(code.as_bytes()).collect();
+        .unwrap_or_default();
+    let query: String = form_urlencoded::byte_serialize(asked.as_bytes()).collect();
     let page = owners
         .get(
             Owner::MasterData,
@@ -82,19 +82,29 @@ pub(super) async fn run(
         )
         .await?
         .unwrap_or_default();
-    let found = page
-        .get("items")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-        .find(|item| {
-            item.get("code")
-                .and_then(Value::as_str)
-                .is_some_and(|known| known.eq_ignore_ascii_case(&code))
-        })
-        .and_then(|item| item.get("id")?.as_str()?.parse().ok());
+    let items = page["items"].as_array().map_or(&[][..], Vec::as_slice);
+    let exact = items.iter().find(|item| {
+        item["code"]
+            .as_str()
+            .is_some_and(|known| known.eq_ignore_ascii_case(asked))
+    });
+    let found = match (exact, items) {
+        (Some(item), _) | (None, [item]) => item["id"].as_str().and_then(|id| id.parse().ok()),
+        _ => None,
+    };
     let Some(partner_id) = found else {
-        return Ok(Table::new(spec, arguments, Vec::new(), 0));
+        let rows: Vec<Map<String, Value>> = items
+            .iter()
+            .map(|item| {
+                let text = |key: &str| item[key].as_str().unwrap_or_default();
+                row(json!({
+                    "fact": "candidate",
+                    "label": format!("{} {}", text("code"), text("name")),
+                }))
+            })
+            .collect();
+        let total = rows.len() as u64;
+        return Ok(Table::new(spec, arguments, rows, total));
     };
     let today = OffsetDateTime::now_utc().date();
     let (partner, parts) = partner_file::collect(owners, scope, bearer, partner_id, today).await?;
@@ -163,6 +173,23 @@ fn code(word: &str) -> Option<String> {
         .map(str::to_uppercase)
 }
 
+/// Most characters of a name, as the tool takes them.
+const MAX_NAME: usize = 120;
+
+/// The words of a name, where the question says that a customer or supplier follows.
+fn name(prefix: &str, text: &str) -> Option<String> {
+    let partner = ["kunde", "liefer", "customer", "supplier"]
+        .iter()
+        .any(|word| prefix.contains(word));
+    (partner
+        && (2..=MAX_NAME).contains(&text.chars().count())
+        && text.split(' ').count() <= 6
+        && text
+            .chars()
+            .all(|c| c.is_alphanumeric() || matches!(c, ' ' | '-' | '.' | '&' | '\'')))
+    .then(|| text.to_owned())
+}
+
 const FILE: [(&str, &str, bool); 15] = [
     ("was ist mit kunde ", " los", false),
     ("was ist mit lieferant ", " los", false),
@@ -192,7 +219,7 @@ const RELIABILITY: [(&str, &str, bool); 8] = [
     ("how reliable is ", "", true),
 ];
 
-/// `(code, reliability, english)` of a question about one partner, from lower-case text
+/// `(code or name, reliability, english)` of a question about one partner, from lower-case text
 /// without the final punctuation.
 pub(super) fn recognize(text: &str) -> Option<(String, bool, bool)> {
     for (shapes, reliability) in [(&FILE[..], false), (&RELIABILITY[..], true)] {
@@ -200,7 +227,7 @@ pub(super) fn recognize(text: &str) -> Option<(String, bool, bool)> {
             if let Some(middle) = text
                 .strip_prefix(prefix)
                 .and_then(|rest| rest.strip_suffix(suffix))
-                && let Some(code) = code(middle.trim())
+                && let Some(code) = code(middle.trim()).or_else(|| name(prefix, middle.trim()))
             {
                 return Some((code, reliability, *english));
             }
@@ -242,6 +269,15 @@ fn pick(english: bool, en: String, de: String) -> String {
 /// What the person needs to hear, from the partner file rows.
 pub(super) fn answer(table: &Table, code: &str, reliability: bool, english: bool) -> String {
     let Some(partner) = table.rows.iter().find(|row| row["fact"] == "partner") else {
+        let candidates = table.texts("label");
+        if !candidates.is_empty() {
+            let named = candidates.join(", ");
+            return pick(
+                english,
+                format!("Several partners match “{code}”, please ask with the number: {named}"),
+                format!("Zu „{code}“ passen mehrere Partner, bitte frag mit der Nummer: {named}"),
+            );
+        }
         return pick(
             english,
             format!("There is no customer or supplier {code} that you may see."),
@@ -561,6 +597,14 @@ mod tests {
         assert_eq!(
             recognize("how reliable is supplier l-20001"),
             Some(("L-20001".into(), true, true))
+        );
+        assert_eq!(
+            recognize("was ist mit kunde muster & söhne gmbh los"),
+            Some(("muster & söhne gmbh".into(), false, false))
+        );
+        assert_eq!(
+            recognize("wie zuverlässig liefert musterhandel"),
+            Some(("musterhandel".into(), true, false))
         );
         assert_eq!(recognize("was ist mit dem auftrag los"), None);
     }
