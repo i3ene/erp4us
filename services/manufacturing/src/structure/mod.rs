@@ -179,6 +179,11 @@ impl Api {
     }
 
     #[cfg(test)]
+    pub(crate) fn detail(&self) -> &str {
+        &self.detail
+    }
+
+    #[cfg(test)]
     pub(crate) fn issue_codes(&self) -> Vec<&'static str> {
         self.issues.iter().map(|issue| issue.code).collect()
     }
@@ -359,7 +364,10 @@ pub(crate) struct LineView {
     name: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     revision: Option<String>,
-    pieces: u32,
+    /// Only where the component is counted in pieces.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pieces: Option<u32>,
+    quantity: nabs_values::Quantity,
     unit: String,
     kind: &'static str,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -403,8 +411,9 @@ impl LineView {
             sku: line.sku.clone(),
             name: line.name.clone(),
             revision: line.revision.clone(),
-            pieces: line.pieces,
-            unit: line.unit.clone(),
+            pieces: model::pieces(&line.quantity),
+            quantity: line.quantity.clone(),
+            unit: line.quantity.unit.to_string(),
             kind: if line.revision.is_some() {
                 "assembly"
             } else {

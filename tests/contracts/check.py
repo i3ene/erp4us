@@ -356,6 +356,10 @@ def check_stock_run_apis(manufacturing, inventory):
         {"inputs": [dict(sku="RAW-BAR", quantity="10")]}, {"tenant_id": str(uuid4())},
     ):
         assert not request.is_valid(actuals | invalid)
+    used = dict(sku="RAW-BAR", revision=None, quantity="23.5", unit="M")
+    request.validate(actuals | {"inputs": [used]})
+    for bad in ({"unit": "EA"}, {"quantity": "23.0005"}, {"quantity": "0"}):
+        assert not request.is_valid(actuals | {"inputs": [used | bad]}), bad
     response_schema = manufacturing["components"]["responses"]["StockRunCompletion"]["content"][
         "application/json"]["schema"]
     response = Draft202012Validator({**response_schema, "components": manufacturing["components"]},
@@ -363,6 +367,8 @@ def check_stock_run_apis(manufacturing, inventory):
     pins = [dict(sku=sku, article_id=str(uuid4()), unit_roles_revision=1) for sku in ("RAW-BAR", "CUT-BLANK")]
     completion = actuals | dict(run_id=run, tenant_id=str(uuid4()), organization_id=str(uuid4()),
                                recorded_by=actor, recorded_at=None, unit_role_pins=pins)
+    assert not response.is_valid(completion), "an answer names the unit of each input"
+    completion["inputs"] = [completion["inputs"][0] | {"unit": "EA"}]
     response.validate(completion)
     assert not response.is_valid(completion | {"unit_role_pins": []})
 
@@ -370,8 +376,8 @@ def check_stock_run_apis(manufacturing, inventory):
     assert "requestBody" not in inventory["paths"][inv_path]["post"]
     schema = api_validator(inventory, "StockRunPosting")
     movements = [
-        dict(movement_id=str(uuid4()), sku="RAW-BAR", revision=None, quantity="-10"),
-        dict(movement_id=str(uuid4()), sku="CUT-BLANK", revision="A", quantity="7"),
+        dict(movement_id=str(uuid4()), sku="RAW-BAR", revision=None, unit="M", quantity="-2.35"),
+        dict(movement_id=str(uuid4()), sku="CUT-BLANK", revision="A", unit="EA", quantity="7"),
     ]
     posting = dict(run_id=run, posting_id=str(uuid4()), warehouse_id=warehouse, location_id=bin_id,
                    posted_by=actor, posted_at="2026-12-14T00:00:00Z", unit="EA", movements=movements)
@@ -448,7 +454,9 @@ def check_warehouse_stock_api(inventory):
     transfer.validate(crossing)
     transfer.validate({**crossing, "unit": "EA", "reason": "Replenish assembly stock"})
     assert not transfer.is_valid({**move, "reason": "Warehouse reason requires a destination"})
-    for fields in ({"destination_expected_revision": 0}, {"unit": "KG"}, {"unit": None}, {"reason": ""}):
+    transfer.validate({**crossing, "unit": "KG", "quantity": "2.35"})
+    for fields in ({"destination_expected_revision": 0}, {"unit": "kg"}, {"unit": None}, {"reason": ""},
+                   {"unit": "EA", "quantity": "2.35"}, {"unit": "KG", "quantity": "2.3511"}):
         assert not transfer.is_valid({**crossing, **fields})
 
     directory = api_validator(inventory, "StockDirectoryPage")
@@ -530,7 +538,8 @@ def check_warehouse_stock_count_api(inventory):
                "observed_physical": "0", "reason": "Physical shelf check"}
     record = api_validator(inventory, "RecordWarehouseStockCount")
     record.validate(command)
-    for fields in ({"unit": "KG"}, {"observed_physical": 0}, {"observed_physical": "-1"},
+    record.validate({**command, "unit": "KG", "observed_physical": "2.35"})
+    for fields in ({"unit": "kg"}, {"observed_physical": 0}, {"observed_physical": "-1"},
                    {"observed_physical": "0.5"}, {"observed_physical": "00"},
                    {"snapshot": {**snapshot, "stock_revision": -1}}, {"tenant_id": str(uuid4())}):
         assert not record.is_valid({**command, **fields})
@@ -566,7 +575,7 @@ def check_managed_kanban_api(inventory):
     setup_schema.validate(setup)
     assert not setup_schema.is_valid(setup | {"active": False})
     for fields in ({"container_quantity": "0"}, {"container_quantity": "10.0"},
-                   {"container_quantity": "1000001"}, {"revision": ""}, {"unit": "KG"}):
+                   {"container_quantity": "1000001"}, {"revision": ""}, {"unit": "kg"}):
         assert not setup_schema.is_valid(setup | {"terms": setup["terms"] | fields})
     signal_schema = api_validator(inventory, "KanbanSignal")
     signal_schema.validate(signal)
@@ -873,7 +882,7 @@ def check_order_purchasing(procurement, inventory):
     # Values keep their exact shapes; unknown fields and client scope are rejected.
     part = example["availability"]["parts"][0]
     for bad in ({"missing": "2"}, {"missing": {"value": "2.5", "unit": "EA"}},
-                {"missing": {"value": "2", "unit": "KG"}}, {"tenant_id": str(uuid4())}):
+                {"missing": {"value": "2.0005", "unit": "KG"}}, {"tenant_id": str(uuid4())}):
         assert not availability.is_valid({**example["availability"], "parts": [{**part, **bad}]}), bad
     unresolved = example["proposal"]["unresolved"][0]
     for reason in ("dropped", None):
@@ -1024,10 +1033,22 @@ def check_goods_receipt(inventory):
     expected = example["receipts"]["lines"][0]["article_version"]
     assert expected == example["receipt"]["lines"][0]["article_version"]
     assert expected == {"article_id": version["articleId"], "version_id": version["versionId"], "label": version["label"]}
+    # A line in metres needs schema 1.2.0, which is for nothing else.
+    cable = {**versioned["payload"]["lines"][0], "quantity": {"value": "2.35", "unit": "M"}}
+    measured = {**versioned, "payload": {**versioned["payload"], "lines": [cable]}}
+    assert not issued_wire.is_valid(measured)
+    issued_wire.validate({**measured, "schemaVersion": "1.2.0"})
+    assert not issued_wire.is_valid({**versioned, "schemaVersion": "1.2.0"})
+    amended_wire.validate({**amended, "schemaVersion": "1.2.0",
+                           "payload": {**amended["payload"], "lines": [cable]}})
     assert not amended_wire.is_valid({**amended, "payload": issued["payload"]})
     assert not amended_wire.is_valid(issued)
     cancelled_wire.validate(cancelled)
     recorded_wire.validate(recorded)
+
+    measured = load(ROOT / "examples/nats/inventory-purchase-receipt-recorded-v1.1.json")
+    recorded_wire.validate(measured)
+    assert not recorded_wire.is_valid({**measured, "schemaVersion": "1.0.0"})
 
     # One purchase order across both owners: what was issued is what is expected and received.
     assert receipt_line_ids(example["receipt"]) == [line["lineId"] for line in issued["payload"]["lines"]]
@@ -1048,7 +1069,7 @@ def check_goods_receipt(inventory):
     # Values keep their exact shapes; unknown fields and client scope are rejected.
     line = example["receive"]["lines"][0]
     for bad in ({"quantity": {"value": "0", "unit": "EA"}}, {"quantity": {"value": "1.5", "unit": "EA"}},
-                {"quantity": {"value": "1", "unit": "KG"}}, {"quantity": "1"}, {"extra": 1}):
+                {"quantity": {"value": "2.3511", "unit": "M"}}, {"quantity": "1"}, {"extra": 1}):
         assert not receive.is_valid({**example["receive"], "lines": [{**line, **bad}]}), bad
     for bad in ({"lines": []}, {"tenant_id": str(uuid4())}, {"command_id": "x"}):
         assert not receive.is_valid({**example["receive"], **bad}), bad

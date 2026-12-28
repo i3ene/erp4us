@@ -7,9 +7,12 @@ use crate::{
     order_receipt::{ArticleVersion, releases, stock::INITIAL},
     owner_http, preview,
     query::Inventory,
-    stock_admission,
+    refusal, stock_admission,
 };
-use crate::{order_receipt::stocked_under, values::count_unit};
+use crate::{
+    order_receipt::stocked_under,
+    values::{count_unit, pieces_unit, shown},
+};
 use axum::{
     Extension, Json, Router,
     body::to_bytes,
@@ -39,7 +42,7 @@ const PATH: &str = "/v1/inventory/stock-runs/{run_id}/posting";
 const READ: &str = "inventory.stock-run.read";
 const POST: &str = "inventory.stock-run.post";
 const UNAVAILABLE: StatusCode = StatusCode::SERVICE_UNAVAILABLE;
-const LIMIT: usize = 8 * 1024;
+const LIMIT: usize = 16 * 1024;
 pub(super) const MOVEMENT_KIND: &str = "stock-run-posting";
 
 #[derive(Clone)]
@@ -96,6 +99,9 @@ struct Input {
     sku: String,
     #[serde(deserialize_with = "Deserialize::deserialize")]
     revision: Option<String>,
+    /// Runs recorded before parts were measured have none.
+    #[serde(default = "pieces_unit")]
+    unit: String,
     quantity: String,
 }
 
@@ -119,6 +125,7 @@ struct Batch {
 
 struct Delta {
     item: item::Item,
+    /// Steps of the item's unit.
     quantity: i32,
 }
 
@@ -137,8 +144,9 @@ impl Completion {
         let output = item::Item {
             sku: self.sku,
             revision: stocked_under(Some(self.revision)),
+            unit: pieces_unit(),
         };
-        let good = item::positive(&self.good_output).ok_or(UNAVAILABLE)?;
+        let good = item::positive(&self.good_output, count_unit()).ok_or(UNAVAILABLE)?;
         if !output.valid() || self.inputs.windows(2).any(|xs| xs[0].sku >= xs[1].sku) {
             return Err(UNAVAILABLE);
         }
@@ -147,13 +155,15 @@ impl Completion {
             let item = item::Item {
                 sku: input.sku,
                 revision: stocked_under(input.revision),
+                unit: input.unit,
             };
             if !item.valid() || item.sku == output.sku {
                 return Err(UNAVAILABLE);
             }
+            let used = item::positive(&input.quantity, &item.unit).ok_or(UNAVAILABLE)?;
             deltas.push(Delta {
                 item,
-                quantity: -item::positive(&input.quantity).ok_or(UNAVAILABLE)?,
+                quantity: -used,
             });
         }
         deltas.push(Delta {
@@ -239,7 +249,7 @@ struct Posting {
 #[derive(Debug, Deserialize, Serialize)]
 struct Movement {
     movement_id: Uuid,
-    #[serde(flatten)]
+    #[serde(flatten, serialize_with = "item::with_unit")]
     item: item::Item,
     quantity: String,
 }
@@ -298,13 +308,7 @@ pub(super) fn run_id(id: Uuid) -> std::result::Result<Uuid, StatusCode> {
 }
 
 pub(super) fn status(error: Error) -> StatusCode {
-    if error.get_custom::<stock_admission::Denied>()
-        == Some(&stock_admission::Denied::IncompatibleRepresentation)
-    {
-        StatusCode::CONFLICT
-    } else {
-        super::http::storage_status(error)
-    }
+    super::http::storage_status(error)
 }
 
 async fn read_posting(
@@ -328,10 +332,10 @@ async fn read_posting(
     .ok_or(StatusCode::NOT_FOUND)
 }
 
-/// An input with fewer free pieces at the run's location than it used.
+/// An input with less free stock at the run's location than it used.
 #[derive(Clone, Debug, Serialize)]
 struct Missing {
-    #[serde(flatten)]
+    #[serde(flatten, serialize_with = "item::with_unit")]
     item: item::Item,
     needed: String,
     free: String,
@@ -340,6 +344,7 @@ struct Missing {
 /// Why a posting was refused.
 enum Refused {
     Status(StatusCode),
+    Unit(String),
     Short(Vec<Missing>),
 }
 
@@ -353,11 +358,17 @@ impl IntoResponse for Refused {
     fn into_response(self) -> Response {
         let missing = match self {
             Self::Status(status) => return status.into_response(),
+            Self::Unit(detail) => return refusal::other_unit(&detail),
             Self::Short(missing) => missing,
         };
         let listed = missing
             .iter()
-            .map(|row| format!("{}: {} needed, {} free", row.item.sku, row.needed, row.free))
+            .map(|row| {
+                let unit = Some(&row.item.unit).filter(|unit| *unit != count_unit());
+                let unit = unit.map_or_else(String::new, |unit| format!(" {unit}"));
+                let (sku, needed, free) = (&row.item.sku, &row.needed, &row.free);
+                format!("{sku}: {needed}{unit} needed, {free}{unit} free")
+            })
             .collect::<Vec<_>>()
             .join("; ");
         // The same members as any problem, and which inputs are short.
@@ -376,8 +387,11 @@ impl IntoResponse for Refused {
 }
 
 fn refused(error: Error) -> Refused {
-    match error.get_custom::<Vec<Missing>>() {
-        Some(missing) => Refused::Short(missing.clone()),
+    if let Some(missing) = error.get_custom::<Vec<Missing>>() {
+        return Refused::Short(missing.clone());
+    }
+    match stock_admission::refusal(&error) {
+        Some(detail) => Refused::Unit(detail.to_owned()),
         None => status(error).into(),
     }
 }
@@ -455,6 +469,11 @@ async fn post_batch(
     key: Document,
     batch: Batch,
 ) -> Result<(StatusCode, Json<Posting>)> {
+    // Otherwise an article kept in another unit would look as if nothing of it were there.
+    for delta in &batch.deltas {
+        let pool = stock::stock_key(scope, batch.warehouse, &delta.item).balance_id();
+        stock_admission::check_unit(db, &pool).await?;
+    }
     let mut session = db.client().start_session().await?;
     session
         .start_transaction()
@@ -515,8 +534,8 @@ async fn apply(
             {
                 missing.push(Missing {
                     item: delta.item.clone(),
-                    needed: needed.to_string(),
-                    free: free.to_string(),
+                    needed: shown(needed, &delta.item.unit),
+                    free: shown(free, &delta.item.unit),
                 });
             }
         } else if missing.is_empty() {
@@ -544,7 +563,7 @@ async fn apply(
         movements.push(Movement {
             movement_id: movement,
             item: delta.item.clone(),
-            quantity: delta.quantity.to_string(),
+            quantity: shown(delta.quantity, &delta.item.unit),
         });
     }
     if !missing.is_empty() {
@@ -560,4 +579,30 @@ async fn apply(
         unit: count_unit().to_owned(),
         movements,
     })
+}
+
+#[cfg(test)]
+pub(super) mod tests {
+    use super::*;
+    use serde_json::Value;
+
+    /// Posts a completion as Manufacturing answers it: the posting, or status and problem.
+    pub(in crate::warehouse) async fn posted(
+        db: &Database,
+        scope: Scope,
+        completion: Value,
+    ) -> std::result::Result<Value, (StatusCode, Value)> {
+        let completion: Completion = serde_json::from_value(completion).unwrap();
+        let run = completion.run_id;
+        let batch = completion.batch(scope, run).ok().unwrap();
+        match post_batch(db, scope, run, posting_key(scope, run), batch).await {
+            Ok((_, Json(posting))) => Ok(serde_json::to_value(posting).unwrap()),
+            Err(error) => {
+                let response = refused(error).into_response();
+                let status = response.status();
+                let body = to_bytes(response.into_body(), LIMIT).await.unwrap();
+                Err((status, serde_json::from_slice(&body).unwrap()))
+            }
+        }
+    }
 }
