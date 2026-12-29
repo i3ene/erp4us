@@ -382,7 +382,9 @@ fn column(heading: &str) -> Option<&'static str> {
     let heading = heading.trim().to_lowercase().replace([' ', '-'], "_");
     let name = match heading.trim_end_matches('.') {
         "artikelnummer" | "artikelnr" | "artikel_nr" | "article_no" | "article_number" => "sku",
-        "counted" | "menge" | "bestand" | "anzahl" | "stock" => "quantity",
+        // "In stock" and "Bestand" are the headings of the exported stock list.
+        "counted" | "menge" | "bestand" | "lagerbestand" | "anzahl" | "stock" | "in_stock"
+        | "on_hand" => "quantity",
         "revision" | "materialrevision" => "product_revision",
         "grund" => "reason",
         "einheit" | "mengeneinheit" => "unit",
@@ -1061,7 +1063,10 @@ mod tests {
         assert!(parse("sku;name\nNM-1;x\n").is_err());
         let (_, rows) = parse("Artikelnummer;Menge;Lagerort\nNM-1;3;R1\n").unwrap();
         assert_eq!(request(&rows[0]).unwrap().0.counted, 3);
-        assert!(parse("Article no.;Name;Quantity\nNM-1;Bolt;3\n").is_ok());
+        for heading in ["Quantity", "In stock", "On hand", "Bestand", "Lagerbestand"] {
+            let (_, rows) = parse(&format!("Article no.;Name;{heading}\nNM-1;Bolt;3\n")).unwrap();
+            assert_eq!(request(&rows[0]).unwrap().0.counted, 3, "{heading}");
+        }
         assert!(parse("sku;quantity\n").is_err());
     }
 
