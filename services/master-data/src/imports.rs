@@ -161,6 +161,8 @@ impl Kind {
                     Some("sales_price")
                 }
                 (Self::Articles, "ek" | "ek_preis" | "ek_netto") => Some("purchase_price"),
+                (Self::Articles, "lieferantennr" | "lieferanten_nr") => Some("supplier_code"),
+                (Self::Articles, "lieferzeit_(tage)" | "lieferzeit_tage") => Some("lead_time_days"),
                 (Self::Articles, "einheit") => Some("unit"),
                 (Self::Articles, "lagereinheit") => Some("stock_unit"),
                 (Self::Articles, "nummer" | "number") => Some("sku"),
@@ -780,6 +782,14 @@ mod tests {
         assert!(kind == Kind::Articles);
         assert_eq!(ignored, ["Lagerplatz"]);
         assert_eq!(read[0].get("sales_price"), Some("890,00"));
+        let list = "Artikel-Nr.;EK netto;Lieferantennr.;Lieferzeit (Tage)\nM-1;7,50 €;L-1;5\n";
+        let (kind, ignored, read) = rows(list).unwrap();
+        assert!(kind == Kind::Articles && ignored.is_empty());
+        assert_eq!(read[0].get("supplier_code"), Some("L-1"));
+        assert_eq!(read[0].get("lead_time_days"), Some("5"));
+        // A list of suppliers stays one.
+        let (kind, _, _) = rows("Lieferantennr.;Firma\nL-1;Beispiel GmbH\n").unwrap();
+        assert!(kind == Kind::Partners);
     }
 
     #[test]

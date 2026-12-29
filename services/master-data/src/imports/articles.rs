@@ -332,6 +332,16 @@ fn stock_unit(
     }
 }
 
+/// The amount of a price cell that repeats its currency, as spreadsheets write formatted cells:
+/// `1.129,90 €` or `EUR 12.50`. Another currency than the row's stays and is refused.
+fn without_currency<'a>(cell: &'a str, currency: &str) -> &'a str {
+    let sign = if currency == "EUR" { "€" } else { currency };
+    [sign, currency]
+        .into_iter()
+        .find_map(|sign| cell.strip_suffix(sign).or(cell.strip_prefix(sign)))
+        .unwrap_or(cell)
+}
+
 /// The row as wanted, with the preferred supplier resolved by its partner code. `stored_unit` is
 /// what an article that is already there is counted in.
 fn wanted(
@@ -423,8 +433,8 @@ fn wanted(
                 return Cell::Keep;
             };
             let price = (|| {
+                let amount = decimal(without_currency(amount, currency))?.parse().ok()?;
                 let currency: Currency = currency.parse().ok()?;
-                let amount = decimal(amount)?.parse().ok()?;
                 UnitPrice::new(amount, currency, per.clone())
                     .ok()
                     .filter(|price| !price.amount.is_negative())
@@ -1336,6 +1346,33 @@ mod tests {
             facts_of(&hourly[..5], None),
             Err("A service is priced per hour (unit H) or as a flat rate (unit LS)".to_owned())
         );
+    }
+
+    #[test]
+    fn a_price_may_repeat_its_currency() {
+        let price = |cell, currency| {
+            let row = [
+                ("sku", "P-1"),
+                ("name", "Gear"),
+                ("sales_price", cell),
+                ("currency", currency),
+            ];
+            let facts = wanted_of(&row).ok()?.commercial.over(None).ok()??;
+            let price = serde_json::to_value(facts.sales_price?).unwrap();
+            Some(price["amount"].as_str()?.to_owned())
+        };
+        for cell in ["1.129,90 €", "1.129,90\u{a0}€", "€ 1,129.90", "EUR 1129.90"] {
+            assert_eq!(price(cell, "EUR").as_deref(), Some("1129.9"), "{cell}");
+        }
+        assert_eq!(price("12 CHF", "CHF").as_deref(), Some("12"));
+        for (cell, currency) in [
+            ("12 $", "EUR"),
+            ("12 €", "CHF"),
+            ("1.250 €", "EUR"),
+            ("€", "EUR"),
+        ] {
+            assert_eq!(price(cell, currency), None, "{cell}");
+        }
     }
 
     #[test]
