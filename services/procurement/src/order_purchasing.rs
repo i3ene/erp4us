@@ -891,10 +891,14 @@ pub(super) enum Refused {
     UnknownArticle(String),
     Discontinued(String),
     NoPurchasePrice(String),
-    /// A price is not per piece.
+    /// The article is counted in this other unit.
+    Unit(String, String),
+    /// A price is for another unit than its line.
     PriceUnit,
     /// The lines are priced in more than one currency.
     Currencies,
+    /// The partner is not a supplier.
+    Supplier,
 }
 
 /// One purchase order from this supplier with exactly these lines. An article's lead time counts
