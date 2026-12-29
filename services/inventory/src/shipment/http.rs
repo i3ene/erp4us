@@ -24,14 +24,14 @@ use std::{collections::BTreeSet, time::Duration};
 use uuid::Uuid;
 
 const READ: &str = "inventory.reservation.read";
-const SHIP: &str = "inventory.shipment.write";
+pub(super) const SHIP: &str = "inventory.shipment.write";
 /// A shipment names up to 50 lines and 200 serial numbers.
 const BODY_LIMIT: usize = 64 * 1024;
 const DB_TIME: Duration = Duration::from_secs(8);
 
 pub(crate) fn routes(router: Router<Inventory>) -> Router<Inventory> {
-    super::warranty::routes(super::cases::routes(super::instances::routes(
-        super::changes::routes(super::building::routes(router)),
+    super::parcels::routes(super::warranty::routes(super::cases::routes(
+        super::instances::routes(super::changes::routes(super::building::routes(router))),
     )))
     .route(
         "/v1/inventory/sales-orders/{order_id}/shipments",
@@ -41,7 +41,7 @@ pub(crate) fn routes(router: Router<Inventory>) -> Router<Inventory> {
     )
 }
 
-fn id(value: &str) -> Result<Uuid, StatusCode> {
+pub(super) fn id(value: &str) -> Result<Uuid, StatusCode> {
     Uuid::try_parse(value)
         .ok()
         .filter(|id| !id.is_nil() && id.hyphenated().to_string() == value)
@@ -79,7 +79,7 @@ fn refusal(error: &mongodb::error::Error) -> Response {
         .into_response()
 }
 
-async fn bounded<T>(
+pub(super) async fn bounded<T>(
     operation: impl Future<Output = mongodb::error::Result<T>>,
 ) -> Result<T, StatusCode> {
     tokio::time::timeout(DB_TIME, operation)
@@ -127,6 +127,8 @@ pub(crate) struct ShipmentView {
     shipped_by: Uuid,
     #[serde(skip_serializing_if = "Option::is_none")]
     shipped_by_name: Option<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    parcels: Vec<super::parcels::Parcel>,
     lines: Vec<ShipmentLineView>,
 }
 
@@ -159,6 +161,7 @@ impl ShipmentView {
             shipped_at: shipment.shipped_at.try_to_rfc3339_string().ok()?,
             shipped_by: shipment.actor_id,
             shipped_by_name: shipment.actor_name.clone(),
+            parcels: shipment.parcels.clone(),
             lines: shipment
                 .lines
                 .iter()

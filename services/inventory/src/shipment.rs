@@ -23,6 +23,7 @@ pub(crate) mod components;
 pub(crate) mod events;
 pub(crate) mod http;
 pub(crate) mod instances;
+mod parcels;
 mod warranty;
 
 use crate::warehouse::journal;
@@ -172,6 +173,9 @@ struct Shipment {
     actor_name: Option<String>,
     request: Vec<ShippedQuantity>,
     lines: Vec<ShipmentLine>,
+    /// What it travels in, noted after the goods left.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    parcels: Vec<parcels::Parcel>,
     shipped_at: DateTime,
     #[serde(with = "uuid::serde::hyphenated")]
     message_id: Uuid,
@@ -611,6 +615,7 @@ async fn ship_once(
         actor_name: command.actor_name.clone(),
         request: command.lines.clone(),
         lines,
+        parcels: vec![],
         shipped_at,
         message_id: event.message_id,
         envelope_json: serde_json::to_string(&event).map_err(Error::custom)?,
@@ -870,6 +875,7 @@ mod tests {
                 ordered: 5,
                 serials: Serial::all(&["SN-1".into(), "SN-2".into()]),
             }],
+            parcels: vec![],
             shipped_at: DateTime::from_millis(0),
             message_id: Uuid::from_u128(7),
             envelope_json: "{}".into(),

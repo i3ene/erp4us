@@ -901,6 +901,13 @@ def main():
     assert f'({first["delivery_note_number"]})'.encode() in pdf
     assert printed("Teillieferung: Die offenen Mengen folgen mit einer späteren Lieferung.") in pdf
     assert f"(S/N: {first_serial})".encode() in pdf
+    parcels = f"/v1/inventory/shipments/{first_id}/parcels"
+    parcel = {"carrier": "DHL", "tracking_number": "00340434161094042557"}
+    assert call(parcels, {"parcels": [parcel]}, origin=INVENTORY, method="PUT")[0] == 403
+    for sent in ([], [parcel]):
+        status, _, noted = call(parcels, {"parcels": sent}, origin=INVENTORY, subject=SHIPPER, method="PUT")
+        assert status == 200 and noted.get("parcels", []) == sent, (status, noted)
+    assert shippable(order["id"])[0]["shipments"][0]["parcels"] == [parcel]
 
     # The supplier delivers a newer compatible release on the second trip.
     ordered_version = machine_po["lines"][0]["article_version"]

@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Not Another Business System — Inventory
-  version: 1.35.0
+  version: 1.36.0
   description: Inventory-owned stock evidence and reservation outcomes. An outstanding quantity is not a purchase commitment or authorization to ship. An article is kept in one unit (EA for pieces, else such as M or KG); a command that names another one is refused with 409, inventory-other-unit, and a detail that names the unit. Refusals (409, 422) of goods receipts and shipments are application/problem+json whose type is https://notbs.org/problems/ followed by a stable code (for example inventory-over-shipment) and whose detail says in English what to change; serial number refusals name the rule or serial number.
 security:
   - AccessToken: []
@@ -1991,6 +1991,40 @@ paths:
         '409': { description: 'The order is cancelled or waits for a change, a line is held by warehouse work, command_id was used for other lines, or a serial number already shipped for the article' }
         '422': { description: 'More than is reserved for a line, a line not on the order, or serial numbers that do not match the article' }
         '503': { description: 'Inventory storage unavailable, busy or stored rows inconsistent' }
+  /v1/inventory/shipments/{shipment_id}/parcels:
+    parameters:
+      - { in: header, name: X-Nabs-Tenant, required: true, schema: { type: string, format: uuid } }
+      - { in: header, name: X-Nabs-Organization, required: true, schema: { type: string, format: uuid } }
+      - { in: path, name: shipment_id, required: true, schema: { $ref: '#/components/schemas/CanonicalId' } }
+    put:
+      operationId: setShipmentParcels
+      description: >
+        Requires inventory.shipment.write in the verified organization and a person or agent
+        actor. Notes the parcels a recorded shipment travels in, for a person or a connection to a
+        parcel service. The list replaces the one before; an empty list removes it. Each parcel is
+        named once. Stock, quantities and the delivery note stay as they are.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [parcels]
+              properties:
+                parcels: { $ref: '#/components/schemas/Parcels' }
+      responses:
+        '200':
+          description: The shipment with its parcels.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Shipment' }
+        '400': { description: 'Invalid scope, reference or body' }
+        '401': { description: Missing or invalid bearer token }
+        '403': { description: Missing shipment grant or no actor }
+        '404': { description: No such shipment in the authorized scope }
+        '422': { description: 'A carrier, tracking number or link outside the limits, or a parcel named twice' }
+        '503': { description: Inventory storage unavailable }
   /v1/inventory/article-stock:
     get:
       operationId: getArticleStock
@@ -3096,6 +3130,7 @@ components:
         shipped_at: { type: string, format: date-time }
         shipped_by: { $ref: '#/components/schemas/CanonicalId', description: Who recorded the shipment. }
         shipped_by_name: { $ref: '#/components/schemas/ActorName' }
+        parcels: { $ref: '#/components/schemas/Parcels' }
         lines:
           type: array
           minItems: 1
@@ -3123,6 +3158,18 @@ components:
               shipped_total: { $ref: '#/components/schemas/ShippedQuantity', description: Shipped for the line so far. }
               ordered: { $ref: '#/components/schemas/ShippedQuantity' }
               serials: { type: array, maxItems: 200, items: { $ref: '#/components/schemas/ShippedSerial' }, description: 'Shipped now, one per unit; only for a serial-numbered article.' }
+    Parcels:
+      description: What the shipment travels in; absent while nothing is noted.
+      type: array
+      maxItems: 50
+      items:
+        type: object
+        additionalProperties: false
+        required: [carrier, tracking_number]
+        properties:
+          carrier: { type: string, minLength: 1, maxLength: 40 }
+          tracking_number: { type: string, minLength: 1, maxLength: 64 }
+          tracking_url: { type: string, format: uri, maxLength: 500, pattern: '^https://', description: Where the carrier shows the way of the parcel. }
     SalesOrderShipments:
       type: object
       additionalProperties: false
