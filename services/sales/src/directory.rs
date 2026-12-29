@@ -25,6 +25,8 @@ pub(crate) struct Search<C> {
     delivery_note_number: Option<String>,
     /// Orders carrying this tag (any case); like the other filters, alone.
     tag: Option<String>,
+    /// Orders for this delivered product.
+    for_instance_id: Option<Uuid>,
     /// `true`: orders with something delivered or done that is not billed yet.
     to_bill: Option<bool>,
     after: Option<C>,
@@ -78,6 +80,7 @@ impl<C> Search<C> {
             .is_some_and(|number| !valid_number(number))
             || self.order_id.is_some_and(|id| id.is_nil())
             || self.customer_id.is_some_and(|id| id.is_nil())
+            || self.for_instance_id.is_some_and(|id| id.is_nil())
             || self
                 .customer_code
                 .as_deref()
@@ -97,6 +100,7 @@ impl<C> Search<C> {
             self.customer_code.map(Filter::CustomerCode),
             self.sku.map(Filter::Sku),
             self.delivery_note_number.map(Filter::DeliveryNote),
+            self.for_instance_id.map(Filter::ForInstance),
             self.to_bill
                 .and_then(|wanted| wanted.then_some(Filter::ToBill)),
         ]

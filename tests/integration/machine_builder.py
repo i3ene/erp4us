@@ -354,9 +354,12 @@ def service_order(customer, prices):
     """A confirmed order over services at flat rates, all done; `prices` is one amount per line."""
     lines = [{"sku": SERVICE, "quantity": {"value": "1", "unit": "LS"}, "unit_price": {
         "amount": amount, "currency": "EUR", "per": {"value": "1", "unit": "LS"}}} for amount in prices]
-    order_id = str(uuid4())
-    status, _, order = sales(ORDERS, {"id": order_id, "offer": {"customer_id": customer["id"], "lines": lines}})
-    assert status == 201, (status, order)
+    order_id, product = str(uuid4()), str(uuid4())
+    status, _, order = sales(ORDERS, {"id": order_id, "offer": {"customer_id": customer["id"], "lines": lines},
+                                      "for_instance_id": product})
+    assert status == 201 and order["for_instance_id"] == product, (status, order)
+    listed = sales(f"/v1/sales/order-directory/combined?for_instance_id={product}")[2]["items"]
+    assert [item["order"]["id"] for item in listed] == [order_id], listed
     status, _, order = sales(f"{ORDERS}/{order_id}/confirmation", command(expected_revision=order["revision"]))
     assert status == 200, (status, order)
     for line in order["lines"]:

@@ -125,6 +125,13 @@ pub(crate) struct CreateFromOffer {
     #[serde(with = "uuid::serde::hyphenated")]
     pub id: Uuid,
     pub offer: OfferInput,
+    /// The delivered product the order is for, such as its spare parts or work on it.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        with = "uuid::serde::hyphenated::option"
+    )]
+    pub for_instance_id: Option<Uuid>,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
@@ -154,6 +161,7 @@ impl CreateDraft {
                 Self::Offer(input) => {
                     !input.offer.lines.is_empty()
                         && input.offer.customer_id.is_some()
+                        && input.for_instance_id.is_none_or(|id| !id.is_nil())
                         && input.offer.is_valid()
                 }
                 Self::Product(input) => {
@@ -163,6 +171,13 @@ impl CreateDraft {
                         && valid_pieces(&input.quantity)
                 }
             }
+    }
+
+    pub(crate) fn for_instance_id(&self) -> Option<Uuid> {
+        match self {
+            Self::Offer(input) => input.for_instance_id,
+            Self::Product(_) => None,
+        }
     }
 
     /// What Sales prices: the offer of the order.
@@ -689,6 +704,13 @@ pub(crate) struct Draft {
     /// The company's own project: it collects hours and purchases and is never billed.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     internal: bool,
+    /// The delivered product the order is for, by its ID in Inventory.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        with = "uuid::serde::hyphenated::option"
+    )]
+    for_instance_id: Option<Uuid>,
 }
 
 /// The order as the API returns it.
@@ -1002,7 +1024,13 @@ impl Draft {
             customer_reference: None,
             reductions: Vec::new(),
             internal: false,
+            for_instance_id: None,
         }
+    }
+
+    pub(crate) fn for_instance(mut self, id: Option<Uuid>) -> Self {
+        self.for_instance_id = id;
+        self
     }
 
     /// The order behind an invoice issued without one. Its ID and those of its lines come from
@@ -1424,6 +1452,7 @@ mod tests {
                 ],
                 "delivery_date": "2027-01-15",
             },
+            "for_instance_id": Uuid::new_v4(),
         });
         let input: CreateDraft = serde_json::from_value(body.clone()).unwrap();
         assert!(input.is_valid());
@@ -1448,11 +1477,23 @@ mod tests {
         }))
         .unwrap();
         let offer = Offer::new(&input.offer(), customer, &[article]).unwrap();
-        let order = Draft::new(input.id(), &offer, "2026-12-22T09:00:00Z".into());
+        let order = Draft::new(input.id(), &offer, "2026-12-22T09:00:00Z".into())
+            .for_instance(input.for_instance_id());
         assert_eq!(order.delivery_date(), Some("2027-01-15"));
+        assert_eq!(
+            serde_json::to_value(&order).unwrap()["for_instance_id"],
+            body["for_instance_id"]
+        );
         assert_eq!(order.offer().total_amount().minor_units(), 4650);
         assert!(order.source_quotation().is_none());
 
+        let mut nowhere = body.clone();
+        nowhere["for_instance_id"] = json!(Uuid::nil());
+        assert!(
+            !serde_json::from_value::<CreateDraft>(nowhere)
+                .unwrap()
+                .is_valid()
+        );
         let mut empty = body;
         empty["offer"]["lines"] = json!([]);
         assert!(
