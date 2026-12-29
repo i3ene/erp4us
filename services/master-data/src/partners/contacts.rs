@@ -130,6 +130,33 @@ pub(super) fn listed(stored: &[Contact], printed: Option<&str>) -> Vec<Contact> 
     others
 }
 
+/// The contacts after a row of an address list: whom it names is the main contact, and the e-mail
+/// address and phone number are theirs. A number without a person is the `office`'s. `None` when
+/// one of them cannot be saved.
+pub(super) fn imported(
+    stored: &[Contact],
+    [name, email, phone]: [Option<&str>; 3],
+    office: &str,
+) -> Option<Vec<Contact>> {
+    let named = match (name, email) {
+        (Some(name), Some(email)) if !name.contains('@') => Some(format!("{name} <{email}>")),
+        (Some(name), _) => Some(name.to_owned()),
+        (None, _) if !stored.is_empty() => None,
+        (None, email) => Some(email.unwrap_or(office).to_owned()),
+    };
+    let mut contacts = listed(stored, named.as_deref());
+    let mut main = contacts.first()?.clone();
+    if let Some(email) = email {
+        if main.email.as_ref() == Some(&main.name) {
+            email.clone_into(&mut main.name);
+        }
+        main.email = Some(email.to_owned());
+    }
+    main.phone = phone.map(str::to_owned).or(main.phone);
+    contacts[0] = main.cleaned()?;
+    (contacts.len() <= MAX_CONTACTS).then_some(contacts)
+}
+
 /// The contacts of a partner as stored in the database.
 pub(crate) fn stored(partner: &Document) -> Vec<Contact> {
     let known: Vec<Contact> = partner
@@ -251,6 +278,58 @@ mod tests {
         assert_eq!((moved.len(), moved[0].phone.is_some()), (2, true));
         assert_eq!(listed(&[], Some("Anna Neu"))[0].name, "Anna Neu");
         assert_eq!(listed(&stored, Some("Anna Neu")).len(), 3);
+    }
+
+    #[test]
+    fn an_address_list_brings_the_main_contact() {
+        let erika = person("Erika Muster", Some("erika@example.com"));
+        let stored = [erika.clone(), person("Max Beispiel", None)];
+        let first = |stored: &[Contact], cells| {
+            let contacts = imported(stored, cells, "Zentrale")?;
+            let main = contacts[0].clone();
+            Some((contacts.len(), main.line(), main.phone))
+        };
+        let line = |text: &str| text.to_owned();
+        let (mail, phone) = (Some("neu@example.com"), Some("0711 99"));
+        for (cells, main) in [
+            (
+                [Some("Anna Neu"), mail, phone],
+                "Anna Neu <neu@example.com>",
+            ),
+            (
+                [Some("Anna Neu <neu@example.com>"), None, phone],
+                "Anna Neu <neu@example.com>",
+            ),
+            ([None, mail, phone], "neu@example.com"),
+            ([None, None, phone], "Zentrale"),
+        ] {
+            assert_eq!(first(&[], cells), Some((1, line(main), phone.map(line))));
+        }
+        // What the row leaves out stays, and nobody is there twice.
+        for (cells, main) in [
+            (
+                [Some("Erika Muster"), None, None],
+                "Erika Muster <erika@example.com>",
+            ),
+            (
+                [Some("Erika Neu"), Some("erika@example.com"), None],
+                "Erika Neu <erika@example.com>",
+            ),
+            ([None, mail, None], "Erika Muster <neu@example.com>"),
+        ] {
+            assert_eq!(
+                first(&stored, cells),
+                Some((2, line(main), erika.phone.clone()))
+            );
+        }
+        assert_eq!(first(&stored, [Some("Anna Neu"), None, None]).unwrap().0, 3);
+        for wrong in [
+            [None, Some("no address"), None],
+            [None, None, Some("later")],
+        ] {
+            assert_eq!(first(&[], wrong), None);
+            assert_eq!(first(&stored, wrong), None);
+        }
     }
 
     #[test]

@@ -2814,8 +2814,10 @@ paths:
 
 
         Partners: `code`, `name`, `roles` (customer, supplier or both) and, all or none of them,
-        `contact`, `street`, `postal_code`, `city`, `country` (DE), `payment_days`, `currency`
+        `street`, `postal_code`, `city`, `country` (DE), `payment_days`, `currency`
         (EUR), `language` (de), and optionally `vat_id`. A new partner gets the address as billing and delivery address.
+        `contact`, `email` and `phone` are the main contact, also without an address: whom the partner
+        already has keeps what the row leaves out, the others stay after them.
         Roles are only added, never removed. For a partner that exists, an empty cell keeps the stored value.
         The row of a partner that was merged into another one is an error row that names the partner kept.
 

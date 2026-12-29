@@ -141,6 +141,22 @@ def main():
     assert partner(supplier)[0]["roles"] == ["supplier", "customer"]
     assert len(partner(customer)) == 1
 
+    # A list with the phone number of a known contact and one of a supplier without an address.
+    people = (f"Partnernummer;Name;Rollen;Ansprechpartner;E-Mail;Telefon\n"
+              f"{customer};Synthetische Werke GmbH;Kunde;Einkauf;;+49 711 1234\n"
+              f"{supplier};Beispiel Antriebe KG;Lieferant;Erika Muster;erika@example.com;0711 99\n").encode()
+    status, check = upload(people, CSV)
+    assert check["ignored_columns"] == [], check
+    assert [row["changes"] for row in check["check"]["rows"]] == [["contact"], ["contact"]], check
+    assert statuses(apply(check["id"])[2]["result"]) == {2: "updated", 3: "updated"}
+    [known], [new] = partner(customer), partner(supplier)
+    assert known["contacts"] == [
+        {"name": "Einkauf", "email": "einkauf@example.com", "phone": "+49 711 1234"}], known
+    assert known["profile"]["contact"] == "Einkauf <einkauf@example.com>", known
+    assert new["contacts"] == [
+        {"name": "Erika Muster", "email": "erika@example.com", "phone": "0711 99"}], new
+    assert statuses(upload(people, CSV)[1]["check"]) == {2: "unchanged", 3: "unchanged"}
+
     # Articles from a workbook, with the supplier imported above; SKUs outside the seed ranges.
     machine, part = f"IMPM-{run}", f"IMPP-{run}"
     header = ["SKU", "Name", "Kind", "Currency", "Sales price", "Purchase price", "Price per",
@@ -324,6 +340,10 @@ def round_trip(run, customer, supplier, part):
     assert odd in file.decode("utf-8-sig") and "Purchase price" not in file.decode("utf-8-sig"), file
     status, check = upload(file, CSV, **clerk)
     assert set(statuses(check["check"]).values()) == {"unchanged"}, check
+    # The contact of a supplier without an address, too.
+    file, _ = export("/v1/partners/export?format=csv&language=de&query=" + supplier)
+    text = file.decode("utf-8-sig")
+    assert "Telefon" in text and "Erika Muster <erika@example.com>;0711 99" in text, text
     # Only the number of rows, without a file.
     file, rows = export("/v1/partners/export?count=true&role=supplier&query=" + supplier)
     assert file == b"" and rows >= 1, rows

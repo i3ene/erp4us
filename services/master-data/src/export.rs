@@ -1,8 +1,10 @@
 //! Articles and partners as files. The headings are the ones the import reads back, so a file
 //! can be edited and imported again: what stays the same changes nothing.
+use crate::partners::contacts::Contact;
 use nabs_table_export::{
     Cell, Column, Label, Language, List, Paging, Show, column, key, label, sparse,
 };
+use serde::Deserialize as _;
 use serde_json::Value;
 
 /// The import columns of an article with their headings.
@@ -82,6 +84,7 @@ pub(crate) const PARTNER_LABELS: &[(&str, Label)] = &[
     ("name", NAME),
     ("roles", ROLES),
     ("contact", CONTACT),
+    ("phone", PHONE),
     ("street", STREET),
     ("postal_code", POSTAL_CODE),
     ("city", CITY),
@@ -95,6 +98,7 @@ const VAT_ID: Label = label("VAT ID", "USt-IdNr.");
 const CODE: Label = label("Partner no.", "Partnernummer");
 const ROLES: Label = label("Roles", "Rollen");
 const CONTACT: Label = label("Contact", "Ansprechpartner");
+const PHONE: Label = label("Phone", "Telefon");
 const STREET: Label = label("Street", "Straße");
 const POSTAL_CODE: Label = label("Postal code", "Postleitzahl");
 const CITY: Label = label("City", "Ort");
@@ -357,8 +361,17 @@ const PARTNERS: &[Column] = &[
     named(key("name", "", "", Show::Text("/name")), NAME),
     named(key("role", "", "", Show::Of(roles)), ROLES),
     named(
-        key("profile", "", "", Show::Text("/profile/contact")),
+        key(
+            "profile",
+            "",
+            "",
+            Show::Of(|item, _| words(main_contact(item).map(|contact| contact.line()))),
+        ),
         CONTACT,
+    ),
+    named(
+        sparse(column("profile", "", "", Show::Text("/contacts/0/phone"))),
+        PHONE,
     ),
     named(
         key(
@@ -409,6 +422,11 @@ const PARTNERS: &[Column] = &[
     ),
     column("tags", "Tags", "Tags", Show::Texts("/tags")),
 ];
+
+/// The first of the people to talk to, with or without an address.
+fn main_contact(item: &Value) -> Option<Contact> {
+    Contact::deserialize(item.pointer("/contacts/0")?).ok()
+}
 
 /// The billing address, with or without payment terms.
 fn address(item: &Value, part: &str) -> Cell {

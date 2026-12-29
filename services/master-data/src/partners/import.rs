@@ -1,11 +1,13 @@
 //! Partner rows of a spreadsheet import, matched by partner code. A row changes a partner
 //! through the same commands as the API: roles are only added, the billing address and the
-//! name, contact and payment terms are replaced. Columns left empty change nothing. A partner
+//! name and payment terms are replaced, and whom the row names becomes the main contact. Columns
+//! left empty change nothing. A partner
 //! merged into another one is not changed: nobody would see it.
 use super::{
     Address, Addresses, Change, Partner, Profile, ProfileDetails, RegisterPartner, Role,
-    UpdateDetails, change_partner, collection, text, valid_code, valid_profile_details,
-    valid_vat_id,
+    UpdateDetails, change_partner, collection,
+    contacts::{self, Contact},
+    text, valid_code, valid_profile_details, valid_vat_id,
 };
 use crate::{
     domain::Scope,
@@ -22,6 +24,8 @@ pub(crate) const COLUMNS: &[&str] = &[
     "name",
     "roles",
     "contact",
+    "email",
+    "phone",
     "street",
     "postal_code",
     "city",
@@ -32,7 +36,6 @@ pub(crate) const COLUMNS: &[&str] = &[
     "vat_id",
 ];
 const PROFILE: &[&str] = &[
-    "contact",
     "street",
     "postal_code",
     "city",
@@ -49,6 +52,8 @@ struct Wanted {
     name: String,
     roles: Vec<Role>,
     profile: Option<Profile>,
+    /// Everyone to talk to there, when the row names a contact, an address or a number.
+    contacts: Option<Vec<Contact>>,
 }
 
 /// What a plain address list leaves out for a new partner; everything can be changed later.
@@ -98,7 +103,6 @@ fn stored(partner: &Partner, column: &str) -> Option<String> {
         .map(|stored| &stored.address)
         .or(partner.addresses.as_ref().map(|stored| &stored.billing));
     match column {
-        "contact" => profile?.contact.clone(),
         "street" => Some(address?.street.clone()),
         "postal_code" => Some(address?.postal_code.clone()),
         "city" => Some(address?.city.clone()),
@@ -109,6 +113,17 @@ fn stored(partner: &Partner, column: &str) -> Option<String> {
         "vat_id" => profile?.vat_id.clone(),
         _ => None,
     }
+}
+
+/// The people to talk to at a partner, the main contact first.
+fn people(partner: Option<&Partner>) -> Vec<Contact> {
+    partner.map_or_else(Vec::new, |partner| {
+        let profile = partner.details.profile.as_ref();
+        contacts::listed(
+            &partner.contacts,
+            profile.and_then(|profile| profile.contact.as_deref()),
+        )
+    })
 }
 
 /// The partner as a row wants it. An empty cell keeps what the matched partner has.
@@ -139,8 +154,21 @@ fn wanted(row: &Row, current: Option<&Partner>) -> Result<Wanted, Vec<String>> {
     let missing: Vec<&str> = PROFILE
         .iter()
         .copied()
-        .filter(|column| known(column).is_none() && !["contact", "vat_id"].contains(column))
+        .filter(|column| known(column).is_none() && *column != "vat_id")
         .collect();
+    let talk_to = people(current);
+    let person = ["contact", "email", "phone"].map(|column| row.get(column));
+    let contacts = person.iter().any(Option::is_some).then(|| {
+        let german = known("language").is_some_and(|language| language.eq_ignore_ascii_case("de"));
+        let office = if german { "Zentrale" } else { "Office" };
+        contacts::imported(&talk_to, person, office).unwrap_or_else(|| {
+            errors.push(
+                "contact: a name, a valid e-mail address and a phone number up to 40 characters"
+                    .to_owned(),
+            );
+            Vec::new()
+        })
+    });
     let profile = if !changes {
         None
     } else if !missing.is_empty() {
@@ -168,7 +196,7 @@ fn wanted(row: &Row, current: Option<&Partner>) -> Result<Wanted, Vec<String>> {
             0
         });
         let profile = Profile {
-            contact: known("contact"),
+            contact: (contacts.as_ref().unwrap_or(&talk_to).first()).map(Contact::line),
             delivery_address: address.clone(),
             address,
             payment_days,
@@ -199,6 +227,7 @@ fn wanted(row: &Row, current: Option<&Partner>) -> Result<Wanted, Vec<String>> {
             name,
             roles,
             profile,
+            contacts,
         })
     } else {
         Err(errors)
@@ -229,13 +258,12 @@ fn changes(current: &Partner, wanted: &Wanted) -> Vec<String> {
     if current.details.name != wanted.name {
         changes.push("name".to_owned());
     }
+    if (wanted.contacts.as_ref()).is_some_and(|contacts| *contacts != people(Some(current))) {
+        changes.push("contact".to_owned());
+    }
     if let Some(profile) = &wanted.profile {
         let stored = current.details.profile.as_ref();
         for (field, same) in [
-            (
-                "contact",
-                stored.is_some_and(|s| s.contact == profile.contact),
-            ),
             (
                 "payment_days",
                 stored.is_some_and(|s| s.payment_days == profile.payment_days),
@@ -314,16 +342,9 @@ async fn update(
         };
         send(&mut revision, Change::Addresses(addresses)).await?;
     }
-    if [
-        "name",
-        "contact",
-        "payment_days",
-        "currency",
-        "language",
-        "vat_id",
-    ]
-    .iter()
-    .any(|field| changed(field))
+    if ["name", "payment_days", "currency", "language", "vat_id"]
+        .iter()
+        .any(|field| changed(field))
     {
         let details = UpdateDetails {
             expected_revision: revision,
@@ -340,11 +361,16 @@ async fn update(
         };
         send(&mut revision, Change::Details(details)).await?;
     }
+    if let Some(contacts) = wanted.contacts
+        && changed("contact")
+    {
+        send(&mut revision, Change::Contacts(contacts)).await?;
+    }
     Ok(())
 }
 
 async fn register(store: &Store, scope: Scope, wanted: Wanted) -> Result<(), String> {
-    let partner = Partner::new(
+    let mut partner = Partner::new(
         scope,
         RegisterPartner {
             code: wanted.code,
@@ -354,6 +380,7 @@ async fn register(store: &Store, scope: Scope, wanted: Wanted) -> Result<(), Str
         },
     )
     .map_err(str::to_owned)?;
+    partner.contacts = wanted.contacts.unwrap_or_default();
     match collection(store.database())
         .insert_one(&partner)
         .await
@@ -566,6 +593,25 @@ mod tests {
 
     fn wanted_of(cells: &[(&str, &str)]) -> Result<Wanted, Vec<String>> {
         wanted(&row(cells), None)
+    }
+
+    #[test]
+    fn a_contact_needs_no_address() {
+        let supplier = [
+            ("code", "L-1"),
+            ("name", "Synthetic"),
+            ("roles", "supplier"),
+        ];
+        let with = |cell| wanted_of(&[&supplier[..], &[cell]].concat());
+        let wanted = with(("email", "buy@example.com")).unwrap();
+        assert!(wanted.profile.is_none());
+        assert_eq!(wanted.contacts.unwrap()[0].line(), "buy@example.com");
+        assert_eq!(
+            with(("phone", "0711 1")).unwrap().contacts.unwrap()[0].name,
+            "Zentrale"
+        );
+        assert!(with(("email", "buy at example")).unwrap_err()[0].starts_with("contact: "));
+        assert!(wanted_of(&supplier).unwrap().contacts.is_none());
     }
 
     #[test]
