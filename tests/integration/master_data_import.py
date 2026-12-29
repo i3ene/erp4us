@@ -204,6 +204,11 @@ def main():
     # The supplier it has keeps its lead time.
     status, check = upload(f"sku,supplier_code\n{listed[0]},{supplier}\n".encode(), CSV)
     assert statuses(check["check"]) == {2: "unchanged"}, check
+    status, check = upload(f'sku,sales_price\n{listed[0]},"13,50"\n'.encode(), CSV)
+    [changed] = check["check"]["rows"]
+    assert changed["changes"] == ["sales_price"] and "purchase" not in changed, changed
+    assert changed["sales_price"] == {"before": {"amount": "12", "currency": "EUR", "per": per},
+                                      "after": {"amount": "13.5", "currency": "EUR", "per": per}}, changed
     # The same Article on two shelves is one Article; another value for it stays an error.
     shelf = f"IMPS-{run}"
     status, check = upload(f"SKU;Name;Sales price;Quantity;Shelf\n{shelf};Synthetic clamp;5;6;R1\n"

@@ -258,6 +258,9 @@ pub(crate) struct Report {
     /// Each attribute the row sets, before and after.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) attributes: Vec<Change>,
+    /// The sales price of an Article that is already there, before and after.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) sales_price: Option<articles::Shift<nabs_values::UnitPrice>>,
     /// How an Article that is already there is bought, before and after.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) purchase: Option<articles::Purchase>,
@@ -276,6 +279,7 @@ impl Report {
             status: Status::Error,
             changes: Vec::new(),
             attributes: Vec::new(),
+            sales_price: None,
             purchase: None,
             tags: Vec::new(),
             errors,
