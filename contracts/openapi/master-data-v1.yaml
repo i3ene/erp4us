@@ -3504,6 +3504,15 @@ components:
               name: { type: string }
               before: { type: string }
               after: { type: string }
+        sales_price:
+          type: object
+          additionalProperties: false
+          description: >-
+            The sales price of an Article that is already there, as far as the row changes it. A new one
+            has no `before`, one that is taken away no `after`.
+          properties:
+            before: { $ref: '../schemas/business-values-v1.json#/$defs/UnitPrice' }
+            after: { $ref: '../schemas/business-values-v1.json#/$defs/UnitPrice' }
         purchase:
           type: object
           additionalProperties: false

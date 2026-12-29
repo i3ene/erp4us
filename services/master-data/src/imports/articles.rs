@@ -371,7 +371,10 @@ fn wanted(
         .or(current.map(|current| current.name.as_str()))
         .unwrap_or_default()
         .to_owned();
-    if let Err(rule) = validate_article_name(&name) {
+    if name.is_empty() && validate_sku(&sku).is_ok() {
+        // Mostly a price list with a number that is not in the master data.
+        errors.push("name: no Article has this number; a new one needs a name".to_owned());
+    } else if let Err(rule) = validate_article_name(&name) {
         errors.push(format!("name: {rule}"));
     }
     let kind = match row.get("kind") {
@@ -885,6 +888,7 @@ pub(crate) async fn run(
                     status: Status::Unchanged,
                     changes: Vec::new(),
                     attributes: Vec::new(),
+                    sales_price: None,
                     purchase: None,
                     tags: Vec::new(),
                     errors: Vec::new(),
@@ -981,6 +985,9 @@ pub(crate) async fn run(
                 continue;
             }
         };
+        let price = |facts: Option<&Facts>| facts?.sales_price.clone();
+        let sales_price =
+            current.and_then(|_| Shift::between(price(stored), price(facts.as_ref())));
         let purchase = current.and_then(|_| Purchase::between(stored, facts.as_ref(), &partners));
         let (status, changes, outcome) = match current {
             None if write => (
@@ -1018,6 +1025,7 @@ pub(crate) async fn run(
                 status,
                 changes,
                 attributes,
+                sales_price,
                 purchase,
                 tags,
                 errors: Vec::new(),
@@ -1187,6 +1195,18 @@ mod tests {
                 .unwrap_err()
                 .contains("counted in KG")
         );
+    }
+
+    #[test]
+    fn a_price_list_names_an_unknown_article() {
+        let errors = wanted_of(&[("sku", "P-9"), ("sales_price", "12")]).unwrap_err();
+        assert_eq!(
+            errors,
+            ["name: no Article has this number; a new one needs a name"]
+        );
+        let errors = wanted_of(&[("sku", ""), ("sales_price", "12")]).unwrap_err();
+        assert!(errors.iter().any(|error| error.starts_with("sku: ")));
+        assert!(!errors.iter().any(|error| error.contains("no Article")));
     }
 
     #[test]
