@@ -170,6 +170,9 @@ impl Kind {
                 (Self::Articles, "zolltarifnr" | "warennummer" | "hs_code") => {
                     Some("tariff_number")
                 }
+                (Self::Partners, "e_mail" | "mail" | "e_mail_adresse") => Some("email"),
+                (Self::Partners, "telefonnummer" | "tel") => Some("phone"),
+                (Self::Partners, "zahlungsziel") => Some("payment_days"),
                 (Self::Partners, "plz") => Some("postal_code"),
                 (Self::Partners, "firma") => Some("name"),
                 (Self::Partners, "ustid" | "ust_id" | "ust_idnr" | "ust_id_nr" | "uid") => {
@@ -778,6 +781,16 @@ mod tests {
             ("roles", "customer"),
             ("name", "Beispiel GmbH"),
             ("postal_code", "70173"),
+        ] {
+            assert_eq!(read[0].get(column), Some(value));
+        }
+        let list = "Kundennummer;Name;E-Mail;Telefon;Zahlungsziel\nK-1;Beispiel GmbH;a@example.com;0711 1;14\n";
+        let (_, ignored, read) = rows(list).unwrap();
+        assert!(ignored.is_empty());
+        for (column, value) in [
+            ("email", "a@example.com"),
+            ("phone", "0711 1"),
+            ("payment_days", "14"),
         ] {
             assert_eq!(read[0].get(column), Some(value));
         }
