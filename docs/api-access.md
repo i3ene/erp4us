@@ -39,6 +39,15 @@ with conflicts and the plausibility check. A person releases the draft in the Wo
 [`tools/examples/bom-import-csv.py`](../tools/examples/bom-import-csv.py) sends a CSV file with
 the columns `level,sku,name,qty,unit` this way.
 
+## A parcel service
+
+A program that announces shipments needs a role with `inventory.reservation.read`,
+`sales.order.read` and `inventory.shipment.write`. It asks for the shipments without a tracking
+number (`listShipments` in [inventory-v1](../contracts/openapi/inventory-v1.yaml)), reads who receives
+them from the Sales order and notes what the parcel service answers (`setShipmentParcels`).
+[`tools/examples/parcel-service-csv.py`](../tools/examples/parcel-service-csv.py) does this with
+the CSV files that parcel services take and give on their websites.
+
 ## A person's own AI program
 
 This is not an API access: a person signs in, and the program reads with that person's rights over
