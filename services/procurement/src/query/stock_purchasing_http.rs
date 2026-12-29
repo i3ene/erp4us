@@ -21,6 +21,7 @@ use axum::{
     Json, Router,
     extract::{DefaultBodyLimit, Request, State},
     http::{HeaderMap, HeaderValue, StatusCode},
+    response::{IntoResponse, Response},
     routing::{get, post},
 };
 use nabs_values::UnitPrice;
@@ -401,11 +402,11 @@ impl StatedLine {
 /// Drafts one purchase order for stock with exactly the stated lines. An article line is priced
 /// at the article's purchase price unless a price is given; a text line needs its price and is
 /// never stocked. An unknown article, a missing price, a price not per piece, mixed currencies
-/// or a partner that is not a supplier is a conflict (409).
+/// or a partner that is not a supplier is a conflict (409) that says which.
 pub(super) async fn create_stated(
     State(api): State<Api>,
     request: Request,
-) -> Result<(StatusCode, Json<PurchaseOrder>), StatusCode> {
+) -> Result<Response, StatusCode> {
     let headers = request.headers().clone();
     let identity = purchase_identity(&api.auth, &headers, false)?;
     authorize(&api.auth, &headers, DRAFT_PERMISSION)?;
@@ -448,29 +449,27 @@ pub(super) async fn create_stated(
                 before(deadline)?;
                 let units = owners::stock_units(&bearer, scope, &facts).await?;
                 before(deadline)?;
-                let counted = wanted.iter().all(|line| match line {
+                let miscounted = wanted.iter().find_map(|line| match line {
                     Wanted::Article { part, quantity, .. } => units
                         .get(&part.sku)
-                        .is_none_or(|unit| unit == quantity.1.as_str()),
-                    Wanted::Text { .. } => true,
+                        .filter(|unit| *unit != quantity.1.as_str())
+                        .map(|unit| Refused::Unit(part.sku.clone(), unit.to_string())),
+                    Wanted::Text { .. } => None,
                 });
-                if !counted {
-                    return Err(StatusCode::CONFLICT);
+                if let Some(refused) = miscounted {
+                    return Ok(refused.into_response());
                 }
-                let supplier = owners::suppliers(&bearer, scope, [command.supplier_id].into_iter())
-                    .await?
-                    .remove(&command.supplier_id)
-                    .ok_or(StatusCode::CONFLICT)?;
-                let order =
-                    stated(supplier, &wanted, &facts, today()).map_err(
-                        |refused| match refused {
-                            Refused::UnknownArticle(_)
-                            | Refused::Discontinued(_)
-                            | Refused::NoPurchasePrice(_)
-                            | Refused::PriceUnit
-                            | Refused::Currencies => StatusCode::CONFLICT,
-                        },
-                    )?;
+                let Some(supplier) =
+                    owners::suppliers(&bearer, scope, [command.supplier_id].into_iter())
+                        .await?
+                        .remove(&command.supplier_id)
+                else {
+                    return Ok(Refused::Supplier.into_response());
+                };
+                let order = match stated(supplier, &wanted, &facts, today()) {
+                    Ok(order) => order,
+                    Err(refused) => return Ok(refused.into_response()),
+                };
                 before(deadline)?;
                 api.order_purchases
                     .create_drafts(
@@ -488,7 +487,7 @@ pub(super) async fn create_stated(
             .into_iter()
             .next()
             .ok_or(StatusCode::CONFLICT)?;
-        Ok((created_status(&created), Json(order)))
+        Ok((created_status(&created), Json(order)).into_response())
     })
     .await
 }

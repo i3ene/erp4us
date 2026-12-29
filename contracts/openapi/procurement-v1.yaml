@@ -591,10 +591,17 @@ paths:
         (getSalesOrderMaterialCost), but covers none of the order's missing parts. An article line is priced at the article's purchase
         price unless unit_price is given; its lead time counts when this supplier is the
         article's preferred supplier. A text line (text, quantity, unit_price) is no article:
-        it is never received into the warehouse and creates no stock. An unknown article, a
-        quantity in another unit than the article is counted in, a missing price, a price for another unit, more than one currency or a partner that is not a
-        supplier is a conflict (409). The same actor retrying the same command_id receives the
-        original draft (200). Issue it like any other purchase order.
+        it is never received into the warehouse and creates no stock. What cannot be ordered is a
+        conflict (409): the problem type ends in procurement-purchase-order-article-unknown,
+        procurement-purchase-order-article-discontinued, procurement-purchase-order-article-unit
+        (the article is counted in another unit than the quantity) or
+        procurement-purchase-order-price-missing (the article has no purchase price that the
+        person may see) and names the article in `sku`, or in
+        procurement-purchase-order-currencies (more than one currency),
+        procurement-purchase-order-supplier (the partner is not a supplier) or
+        procurement-purchase-order-lines (any other reason, such as a price for another unit).
+        The same actor retrying the same command_id receives the original draft (200). Issue it
+        like any other purchase order.
       requestBody:
         required: true
         content:

@@ -1,7 +1,9 @@
 //! Why a command of the order flow was refused, in words a screen can show. A refusal the
 //! handler answered with a bare status gets a problem whose `type` ends in a stable code and
 //! whose `detail` says what to change; every other response passes unchanged.
+use crate::order_purchasing::Refused;
 use axum::{
+    Json,
     body::HttpBody,
     extract::{MatchedPath, Request},
     http::{StatusCode, header},
@@ -56,6 +58,68 @@ fn explained(method: &str, route: Option<&str>, response: Response) -> Response 
     parts.headers.remove(header::CONTENT_LENGTH);
     parts.headers.extend(problem.headers);
     Response::from_parts(parts, body)
+}
+
+/// A stated purchase order cannot be drafted; `sku` names the article that is the reason for a
+/// client that words the refusal itself.
+impl IntoResponse for Refused {
+    fn into_response(self) -> Response {
+        let (code, title, detail, sku) = match self {
+            Self::UnknownArticle(sku) => (
+                "article-unknown",
+                "Article unknown",
+                format!("{sku} is not an article of this company."),
+                Some(sku),
+            ),
+            Self::Discontinued(sku) => (
+                "article-discontinued",
+                "Article discontinued",
+                format!("{sku} is discontinued and no longer bought."),
+                Some(sku),
+            ),
+            Self::NoPurchasePrice(sku) => (
+                "price-missing",
+                "Article without a purchase price",
+                format!("{sku} has no purchase price that you may see. State a unit price."),
+                Some(sku),
+            ),
+            Self::Unit(sku, unit) => (
+                "article-unit",
+                "Article counted in another unit",
+                format!("{sku} is counted in {unit}. Order it in this unit."),
+                Some(sku),
+            ),
+            Self::Currencies => (
+                "currencies",
+                "More than one currency",
+                "The lines use more than one currency. Order them separately.".to_owned(),
+                None,
+            ),
+            Self::Supplier => (
+                "supplier",
+                "Not a supplier",
+                "The partner is not a supplier. Choose a supplier.".to_owned(),
+                None,
+            ),
+            // The route's general reason names the unit of a price.
+            Self::PriceUnit => return CONFLICT.into_response(),
+        };
+        let mut problem = serde_json::json!({
+            "type": format!("{PROBLEMS}procurement-purchase-order-{code}"),
+            "title": title,
+            "status": CONFLICT.as_u16(),
+            "detail": detail,
+        });
+        if let Some(sku) = sku {
+            problem["sku"] = sku.into();
+        }
+        (
+            CONFLICT,
+            [(header::CONTENT_TYPE, "application/problem+json")],
+            Json(problem),
+        )
+            .into_response()
+    }
 }
 
 #[cfg(test)]
@@ -114,6 +178,44 @@ mod tests {
         );
         let own = (status, Body::from("own")).into_response();
         assert_eq!(body(explained(method, Some(route), own)).await, "own");
+    }
+
+    #[tokio::test]
+    async fn a_refused_purchase_order_names_the_article_and_the_reason() {
+        const ROUTE: Option<&str> = Some("/v1/procurement/order-purchase-orders");
+        for (refused, code, sku) in [
+            (
+                Refused::UnknownArticle("X-1".into()),
+                "article-unknown",
+                Some("X-1"),
+            ),
+            (
+                Refused::Discontinued("X-1".into()),
+                "article-discontinued",
+                Some("X-1"),
+            ),
+            (
+                Refused::NoPurchasePrice("X-1".into()),
+                "price-missing",
+                Some("X-1"),
+            ),
+            (
+                Refused::Unit("X-1".into(), "M".into()),
+                "article-unit",
+                Some("X-1"),
+            ),
+            (Refused::Currencies, "currencies", None),
+            (Refused::Supplier, "supplier", None),
+            (Refused::PriceUnit, "lines", None),
+        ] {
+            let response = explained("POST", ROUTE, refused.into_response());
+            assert_eq!(response.status(), CONFLICT);
+            let problem: serde_json::Value = serde_json::from_slice(&body(response).await).unwrap();
+            let code = format!("procurement-purchase-order-{code}");
+            assert_eq!(problem["type"], format!("{PROBLEMS}{code}"));
+            assert_eq!(problem["sku"].as_str(), sku);
+            assert!(CONTRACT.contains(&code), "{code}");
+        }
     }
 
     #[test]
