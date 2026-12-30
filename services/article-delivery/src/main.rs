@@ -351,18 +351,19 @@ async fn replay(js: &JetStream, db: &mongodb::Database, sequence: u64) -> Result
 async fn provision(js: &JetStream) -> Result<()> {
     let js = js.operations();
     let policies = [
-        (STREAM, "v1.business.*.*.event.*.*.*", 32, 30),
+        // While it is full no service can pass anything on, so only the broker limits it.
+        (STREAM, "v1.business.*.*.event.*.*.*", None, 30),
         (
             "NABS_BUSINESS_COMMANDS_V1",
             "v1.business.*.*.command.*.*.*",
-            8,
+            Some(8),
             7,
         ),
-        (settings::STREAM, "v1.config.*.*.event.*.*.*", 8, 14),
+        (settings::STREAM, "v1.config.*.*.event.*.*.*", Some(8), 14),
         (
             "NABS_DIAGNOSTICS_CRITICAL_V1",
             "v1.diagnostics.*.*.event.*.critical.*",
-            4,
+            Some(4),
             2,
         ),
     ];
@@ -370,7 +371,7 @@ async fn provision(js: &JetStream) -> Result<()> {
         let config = stream::Config {
             name: name.into(),
             subjects: vec![filter.into()],
-            max_bytes: mib * 1024 * 1024,
+            max_bytes: mib.map_or(-1, |mib: i64| mib * 1024 * 1024),
             max_age: Duration::from_secs(days * 86_400),
             discard: stream::DiscardPolicy::New,
             retention: stream::RetentionPolicy::Limits,
@@ -379,7 +380,12 @@ async fn provision(js: &JetStream) -> Result<()> {
             ..Default::default()
         };
         let live = js.get_or_create_stream(config.clone()).await?;
-        let actual = &live.cached_info().config;
+        let mut actual = live.cached_info().config.clone();
+        // An installation from before takes a changed size over.
+        if actual.max_bytes != config.max_bytes {
+            actual.max_bytes = config.max_bytes;
+            actual = js.update_stream(&actual).await?.config;
+        }
         if actual.subjects != config.subjects
             || actual.max_bytes != config.max_bytes
             || actual.max_age != config.max_age
