@@ -5,6 +5,7 @@
 use mongodb::bson::{DateTime, Document, doc};
 use nabs_identity::Scope;
 use serde::{Deserialize, Serialize};
+use unicode_normalization::UnicodeNormalization;
 use uuid::Uuid;
 
 pub(crate) const MAX_REFERENCES: usize = 10;
@@ -153,17 +154,29 @@ pub(crate) fn file_name(value: &str) -> Result<String, &'static str> {
     Ok(name)
 }
 
+/// Lowercase for the directory search. File names from a Mac hold "ü" as "u" and its dots.
+pub(crate) fn lowercase(value: &str) -> String {
+    value.nfc().collect::<String>().to_lowercase()
+}
+
+/// A lowercase word of the search as a pattern: "prüf" finds "Pruefbericht" and "pruef" finds
+/// "Prüfbericht".
+pub(crate) fn word_pattern(word: &str) -> String {
+    let mut pattern = format!("^{word}");
+    for (letter, spelled) in [("ä", "ae"), ("ö", "oe"), ("ü", "ue"), ("ß", "ss")] {
+        pattern = pattern
+            .replace(letter, spelled)
+            .replace(spelled, &format!("(?:{letter}|{spelled})"));
+    }
+    pattern
+}
+
 /// A lowercase sort key and bounded word prefixes for the directory search.
 pub(crate) fn search_terms(title: &str, file_name: &str) -> Vec<String> {
     let mut terms: Vec<String> = Vec::new();
-    for word in title
-        .to_lowercase()
+    for word in lowercase(title)
         .split(|c: char| !c.is_alphanumeric())
-        .chain(
-            file_name
-                .to_lowercase()
-                .split(|c: char| !c.is_alphanumeric()),
-        )
+        .chain(lowercase(file_name).split(|c: char| !c.is_alphanumeric()))
     {
         if !word.is_empty() && !terms.iter().any(|known| known == word) && terms.len() < 48 {
             terms.push(word.chars().take(40).collect());
@@ -558,5 +571,15 @@ mod tests {
     fn search_terms_are_unique_lowercase_words() {
         let terms = search_terms("Motor M-48 datasheet", "Motor_48.pdf");
         assert_eq!(terms, ["motor", "m", "48", "datasheet", "pdf"]);
+    }
+
+    #[test]
+    fn umlauts_are_searched_in_either_spelling() {
+        let mac = search_terms("Pru\u{308}fbericht", "scan.pdf");
+        assert_eq!(mac, ["prüfbericht", "scan", "pdf"]);
+        assert_eq!(word_pattern("prüf"), "^pr(?:ü|ue)f");
+        assert_eq!(word_pattern("pruef"), "^pr(?:ü|ue)f");
+        assert_eq!(word_pattern("straße"), "^stra(?:ß|ss)e");
+        assert_eq!(word_pattern("48"), "^48");
     }
 }

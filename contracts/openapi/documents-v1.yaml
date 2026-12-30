@@ -87,7 +87,7 @@ paths:
       - $ref: '#/components/parameters/Organization'
     get:
       operationId: listDocuments
-      description: Requires documents.document.read. Listing the whole scope also requires documents.directory.read; filtering by an entity requires owner read authorization for that entity. In either mode, rows require current owner read authorization for all of their references. Documents in the inbox are not listed here (see listInboxDocuments). Text search matches word prefixes of the title and current file name. Follow next_cursor even after a short or empty page; each page scans a bounded number of candidates. The opaque cursor is bound to the actor, scope and filters and expires after 15 minutes.
+      description: Requires documents.document.read. Listing the whole scope also requires documents.directory.read; filtering by an entity requires owner read authorization for that entity. In either mode, rows require current owner read authorization for all of their references. Documents in the inbox are not listed here (see listInboxDocuments). Text search matches word prefixes of the title and current file name; ä, ö, ü and ß are also found written as ae, oe, ue and ss, and the other way round. Follow next_cursor even after a short or empty page; each page scans a bounded number of candidates. The opaque cursor is bound to the actor, scope and filters and expires after 15 minutes.
       parameters:
         - in: query
           name: q
