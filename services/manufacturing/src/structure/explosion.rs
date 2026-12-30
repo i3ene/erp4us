@@ -227,17 +227,20 @@ pub(crate) async fn building(
 ) -> Reply<BomDoc> {
     let mut candidates = released_versions(app, scope, sku).await?;
     candidates.retain(|document| document.applicable(Some(as_of)));
-    let sold = crate::bom::numbers(version);
-    let at = candidates
-        .iter()
-        .position(|document| crate::bom::serves(version, &document.revision))
-        .or_else(|| {
-            candidates.iter().position(|document| {
-                crate::bom::numbers(&document.revision).is_some_and(|number| Some(number) < sold)
-            })
-        })
+    let at = builds(&candidates, version)
         .ok_or_else(|| Api::not_found("No applicable released BOM revision"))?;
     Ok(candidates.remove(at))
+}
+
+/// Which of the bills of materials, the newest first, builds `version`. A revision from before
+/// they had version numbers is older than every version.
+fn builds(newest_first: &[BomDoc], version: &str) -> Option<usize> {
+    let sold = crate::bom::numbers(version);
+    let mut revisions = newest_first.iter().map(|document| &document.revision);
+    revisions
+        .clone()
+        .position(|revision| crate::bom::serves(version, revision))
+        .or_else(|| revisions.position(|revision| crate::bom::numbers(revision) < sold))
 }
 
 /// The newest released bill of materials of `sku`.
@@ -275,5 +278,29 @@ pub(crate) async fn revision_or_draft(
                 .ok_or(error)
         }
         other => other,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{super::engine::fixtures::bom, builds, newest_first};
+
+    #[test]
+    fn a_sold_version_is_built_from_the_newest_bill_that_fits_it() {
+        let from = |revisions: &[&str], version: &str| {
+            let mut bills: Vec<_> = revisions
+                .iter()
+                .map(|name| bom("LAMP", name, &[]))
+                .collect();
+            newest_first(&mut bills);
+            builds(&bills, version).map_or(String::new(), |at| bills[at].revision.clone())
+        };
+        assert_eq!(from(&["v1.0", "v1.1", "v2.0"], "v1.0"), "v1.1");
+        assert_eq!(from(&["v1.0", "v2.0"], "v1.3"), "v1.0");
+        assert_eq!(from(&["v2.0"], "v1.0"), "");
+        // Released before bills of materials had version numbers.
+        assert_eq!(from(&["A", "B"], "v1.0"), "B");
+        assert_eq!(from(&["A", "v1.1"], "v1.0"), "v1.1");
+        assert_eq!(from(&["A", "v2.0"], "v1.0"), "A");
     }
 }
