@@ -103,17 +103,22 @@ impl Store {
     }
 
     /// A page, newest first, the cursor of the next one and how many there are; with `due` only
-    /// those whose next period starts by that day (`YYYY-MM-DD`).
+    /// those whose next period starts by that day (`YYYY-MM-DD`), with `for_instance` only those
+    /// that name this delivered product.
     pub(crate) async fn recurring_page(
         &self,
         scope: Scope,
         after: Option<Uuid>,
         limit: usize,
         due: Option<&str>,
+        for_instance: Option<Uuid>,
     ) -> Result<(Vec<Recurring>, Option<Uuid>, u64), Error> {
         let mut query = scoped(scope);
         if let Some(today) = due {
             query.insert("recurring.next_period.from", doc! {"$lte": today});
+        }
+        if let Some(id) = for_instance {
+            query.insert("recurring.terms.for_instance_ids", id.to_string());
         }
         let total = self
             .recurring_invoices()

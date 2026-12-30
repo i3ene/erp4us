@@ -951,7 +951,7 @@ async fn sales_table(
             let today = today.to_string();
             let (due, _, more) = app
                 .orders
-                .recurring_page(scope, None, 50, Some(&today))
+                .recurring_page(scope, None, 50, Some(&today), None)
                 .await
                 .map_err(crate::storage)?;
             count += more;
@@ -975,7 +975,7 @@ async fn sales_table(
         let today = today.to_string();
         let (items, _, count) = app
             .orders
-            .recurring_page(scope, None, 50, None)
+            .recurring_page(scope, None, 50, None, None)
             .await
             .map_err(crate::storage)?;
         let rows = items

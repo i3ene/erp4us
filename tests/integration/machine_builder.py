@@ -648,7 +648,8 @@ def direct_invoices(customer):
 
     # Every month since 62 days ago: two or three periods are due, billed one after the other.
     recurring = "/v1/sales/recurring-invoices"
-    draft = {"id": str(uuid4()), "title": "Synthetic licence", "interval": "month",
+    product = str(uuid4())
+    draft = {"id": str(uuid4()), "title": "Synthetic licence", "interval": "month", "for_instance_ids": [product],
              "starts_on": (today - timedelta(days=62)).isoformat(),
              "offer": {"customer_id": customer["id"], "lines": [flat("49")]}}
     status, _, own = sales(recurring, draft)
@@ -659,6 +660,9 @@ def direct_invoices(customer):
     first = own["next_period"]
     listed = sales(f"{recurring}?due=true")[2]
     assert own["id"] in [item["id"] for item in listed["items"]] and listed["total"] >= 1, listed
+    covering = [sales(f"{recurring}?for_instance_id={unit}")[2]["items"] for unit in (product, uuid4())]
+    assert [[item["id"] for item in found] for found in covering] == [[own["id"]], []], covering
+    assert covering[0][0]["for_instance_ids"] == [product], covering
     status, _, table = sales("/v1/assistant/tools/orders_to_bill", {})
     assert status == 200 and "Synthetic licence" in [row.get("recurring_invoice") for row in table["rows"]], table
     issue = command(period_from=first["from"])
