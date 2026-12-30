@@ -804,8 +804,8 @@ pub(super) async fn order_on_day(
             format!("Nur wenn die überfällige Ware heute kommt: Dann kann Auftrag {number} am {de_day} geliefert werden, alles ist rechnerisch bis {} da.", de_date(date)),
         ),
         Some(date) if date <= asked.to_string().as_str() => run.say(
-            format!("Yes. Order {number} can be delivered on {en_day}: everything is there by {date}."),
-            format!("Ja. Auftrag {number} kann am {de_day} geliefert werden: alles ist bis {} da.", de_date(date)),
+            format!("Yes, the goods are there in time: everything for order {number} is there by {date}, and {en_day} is asked for. How long shipping takes is not recorded."),
+            format!("Ja, die Ware ist rechtzeitig da: Für Auftrag {number} ist alles bis {} da, gefragt ist {de_day}. Wie lange der Versand dauert, ist nicht erfasst.", de_date(date)),
         ),
         Some(date) => run.say(
             format!("No. Order {number} can be delivered on {date} at the earliest, after {en_day}."),
@@ -861,7 +861,8 @@ pub(super) async fn order_date(run: &mut Run<'_>, number: &str) -> Result<(), St
     } else {
         ("", "")
     };
-    // The decision first: whether the order's date holds. It is what the customer asked for or
+    // The decision first: whether the material is there in time. The way to the customer is not
+    // recorded, so nothing here says that the order's date holds. It is what the customer asked for or
     // what was agreed; the order does not say which, so it is never called promised.
     match (earliest, agreed) {
         (Some(date), Some(agreed)) if date > agreed => {
@@ -877,11 +878,11 @@ pub(super) async fn order_date(run: &mut Run<'_>, number: &str) -> Result<(), St
             );
         }
         (Some(date), Some(agreed)) => run.say(
-            format!("The delivery date {agreed} of {number} can be kept: by calculation everything is ready to ship on {date}{if_ordered}."),
+            format!("By calculation everything of {number} is ready to ship on {date}{if_ordered}; its delivery date is {agreed}. How long shipping takes is not recorded: settle that before you confirm the date to the customer."),
             format!(
-                "Der Liefertermin {} von {number} ist zu halten: Rechnerisch ist alles am {} versandbereit{wenn_bestellt}.",
-                de_date(agreed),
-                de_date(date)
+                "Rechnerisch ist alles von {number} am {} versandbereit{wenn_bestellt}; Liefertermin ist der {}. Wie lange der Versand dauert, ist nicht erfasst: Kläre das, bevor du dem Kunden den Termin bestätigst.",
+                de_date(date),
+                de_date(agreed)
             ),
         ),
         (Some(date), None) => run.say(

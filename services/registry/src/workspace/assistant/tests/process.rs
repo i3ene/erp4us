@@ -127,6 +127,46 @@ async fn a_date_that_counts_on_goods_nobody_ordered_is_an_estimate() {
     assert!(!answer.contains("anlegen"), "{answer}");
 }
 
+/// What lies ready has not arrived: nothing here says that the delivery date holds.
+#[tokio::test]
+async fn goods_that_are_ready_in_time_do_not_confirm_the_delivery_date() {
+    let mut order = directory();
+    order["items"][0]["order"]["delivery_date"] = json!("2099-01-21");
+    let mut lines = late_assembly("2099-01-08");
+    lines["lines"].as_array_mut().unwrap().truncate(1);
+    let owner = owner(vec![
+        ("/v1/sales/order-directory/combined", 200, order),
+        (STAGE, 200, stage()),
+        (AVAILABILITY, 200, availability()),
+        (
+            "/v1/procurement/order-purchase-orders",
+            200,
+            purchase_orders(),
+        ),
+        (
+            "/v1/procurement/sales-orders/00000000-0000-4000-8000-0000000000c1/delivery-date-proposal",
+            200,
+            lines,
+        ),
+    ])
+    .await;
+    let permissions = [PROCESS.as_slice(), &["master-data.partner.read"]].concat();
+    let gateway = start(&permissions, &owner).await;
+    let (status, body) = gateway
+        .ask("Was fehlt noch für SO-00000042 und wann können wir liefern?")
+        .await;
+    assert_eq!(status, 200, "{body}");
+    let answer = body["answer"].as_str().unwrap();
+    assert!(
+        answer.contains(
+            "Rechnerisch ist alles von SO-00000042 am 08.01.2099 versandbereit; Liefertermin ist \
+             der 21.01.2099. Wie lange der Versand dauert, ist nicht erfasst"
+        ),
+        "{answer}"
+    );
+    assert!(!answer.contains("zu halten"), "{answer}");
+}
+
 /// The order as the order board and its file show it.
 fn stage() -> Value {
     json!({"stages": [], "incomplete": [], "item": {
@@ -727,7 +767,7 @@ async fn can_we_deliver_order_42_on_a_day_is_answered_without_a_model_with_the_l
         .await;
     let answer = body["answer"].as_str().unwrap();
     assert!(
-        answer.starts_with("Yes. Order SO-00000042 can be delivered on Friday 2099-01-09: everything is there by 2099-01-08."),
+        answer.starts_with("Yes, the goods are there in time: everything for order SO-00000042 is there by 2099-01-08, and Friday 2099-01-09 is asked for. How long shipping takes is not recorded."),
         "{answer}"
     );
 }
