@@ -12,6 +12,7 @@ mod article_versions;
 mod assistant_tools;
 mod classification;
 mod company_profile;
+mod countries;
 mod domain;
 mod duplicates;
 mod export;

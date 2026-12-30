@@ -17,6 +17,7 @@ use crate::{
     article_commercial::{self, Commercial, Facts, Kind, PreferredSupplier, PriceBreak},
     article_unit_roles::{self, COUNT_UNIT, RegisterUnits, StockUnit},
     classification::{self, Change, Classes, Planned},
+    countries,
     domain::{Article, RegisterArticle, Scope, validate_article_name, validate_sku},
     export::KINDS,
     http::SeesPurchasePrices,
@@ -577,7 +578,7 @@ fn wanted(
         article_commercial::valid_tariff_number(&digits).then_some(digits)
     });
     let origin_country = customs("origin_country", "two letters such as DE", |text| {
-        let country = text.to_uppercase();
+        let country = countries::code(text);
         article_commercial::valid_country(&country).then_some(country)
     });
     let net_weight_kg = customs(
