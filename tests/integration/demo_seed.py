@@ -104,6 +104,10 @@ def check(profile, summary):
     recurring = {item["interval"]: item for item in read(SALES, "/v1/sales/recurring-invoices")["items"]}
     assert (recurring["year"]["state"], recurring["month"]["billed_periods"]) == ("due", 1), recurring
     assert read(SALES, "/v1/sales/recurring-invoices?due=true")["total"] == 1, recurring
+    # It covers a machine of its customer, which wants maintenance twice a year.
+    machine = read(INVENTORY, f"/v1/inventory/instances/{recurring['year']['for_instance_ids'][0]}")
+    assert machine["customer_id"] == recurring["year"]["customer"]["id"], (machine, recurring)
+    assert machine["maintenance"]["every_months"] == 6, machine
     terms = read(SALES, f"/v1/sales/orders/{orders['shipped']}")["customer"]["profile"]
     assert terms["cash_discount"] == {"percent": "2", "days": 10}, terms
     # A calculation in every status, two of them without a customer yet, not all with one margin.

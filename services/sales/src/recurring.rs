@@ -7,7 +7,8 @@ use crate::{
         cash_discount::Terms as CashDiscount,
         invoice::{Invoice, Preview, Rate, present},
         recurring::{
-            Billed, Interval, LastInvoice, Period, Recurring, ServiceOffer, State, Step, Terms,
+            Billed, InstanceId, Interval, LastInvoice, Period, Recurring, ServiceOffer, State,
+            Step, Terms,
         },
     },
     invoice::VIEW,
@@ -54,6 +55,8 @@ struct View {
     starts_on: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     ends_on: Option<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    for_instance_ids: Vec<InstanceId>,
     prices_include_vat: bool,
     total: Money,
     billed_periods: u32,
@@ -85,6 +88,7 @@ impl View {
             interval: own.terms.interval,
             starts_on: own.terms.starts_on,
             ends_on: own.terms.ends_on,
+            for_instance_ids: own.terms.for_instance_ids,
             prices_include_vat: own.prices_include_vat,
             total: own.total,
             billed_periods: own.billed_periods,
@@ -110,6 +114,8 @@ struct List {
     limit: Option<u8>,
     #[serde(default)]
     due: bool,
+    /// Only those that name this delivered product.
+    for_instance_id: Option<Uuid>,
 }
 
 #[derive(Serialize)]
@@ -125,12 +131,23 @@ async fn list(
     query: Result<Query<List>, QueryRejection>,
 ) -> Result<Json<Page>, StatusCode> {
     let caller = scope(&app.auth, &headers, VIEW)?;
-    let Query(List { after, limit, due }) = query.map_err(|_| StatusCode::BAD_REQUEST)?;
+    let Query(List {
+        after,
+        limit,
+        due,
+        for_instance_id,
+    }) = query.map_err(|_| StatusCode::BAD_REQUEST)?;
     let (after, limit) = PageQuery { after, limit }.bounds()?;
     let today = today(&app, caller).await?;
     let (items, next_after, total) = app
         .orders
-        .recurring_page(caller, after, limit, due.then_some(today.as_str()))
+        .recurring_page(
+            caller,
+            after,
+            limit,
+            due.then_some(today.as_str()),
+            for_instance_id,
+        )
         .await
         .map_err(storage)?;
     let items = items.into_iter().map(|own| View {
@@ -169,6 +186,8 @@ struct Create {
     starts_on: String,
     #[serde(default)]
     ends_on: Option<String>,
+    #[serde(default)]
+    for_instance_ids: Vec<InstanceId>,
 }
 
 #[derive(Deserialize)]
@@ -181,6 +200,8 @@ struct Change {
     starts_on: String,
     #[serde(default)]
     ends_on: Option<String>,
+    #[serde(default)]
+    for_instance_ids: Vec<InstanceId>,
 }
 
 fn check(terms: &Terms) -> Result<(), Refusal> {
@@ -233,6 +254,7 @@ async fn create(
         interval: input.interval,
         starts_on: input.starts_on,
         ends_on: input.ends_on,
+        for_instance_ids: input.for_instance_ids,
     };
     if id.is_nil() {
         return Err(StatusCode::UNPROCESSABLE_ENTITY.into());
@@ -292,6 +314,7 @@ async fn change(
         interval: input.interval,
         starts_on: input.starts_on,
         ends_on: input.ends_on,
+        for_instance_ids: input.for_instance_ids,
     };
     check(&terms)?;
     let mut own = read(&app, caller, id).await?;
@@ -437,6 +460,7 @@ mod tests {
             interval,
             starts_on,
             ends_on,
+            for_instance_ids,
         } = from_value(example["create"].clone()).unwrap();
         let terms = Terms {
             title,
@@ -444,6 +468,7 @@ mod tests {
             interval,
             starts_on,
             ends_on,
+            for_instance_ids,
         };
         assert!(check(&terms).is_ok());
         let mut own = Recurring {

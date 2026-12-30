@@ -97,6 +97,14 @@ fn start(first: Date, interval: Interval, count: u32) -> Option<Date> {
     Date::from_calendar_date(year, month, first.day().min(month.length(year))).ok()
 }
 
+/// How many machines one contract names.
+const MAX_INSTANCES: usize = 100;
+
+/// A delivered product by its ID in Inventory.
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(transparent)]
+pub(crate) struct InstanceId(#[serde(with = "uuid::serde::hyphenated")] pub Uuid);
+
 /// What a person decides about a recurring invoice.
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -110,6 +118,9 @@ pub(crate) struct Terms {
     /// Periods that start after this day are not billed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ends_on: Option<String>,
+    /// The delivered products a maintenance contract covers. They change nothing on the invoice.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub for_instance_ids: Vec<InstanceId>,
 }
 
 impl Terms {
@@ -121,6 +132,12 @@ impl Terms {
                 .ends_on
                 .as_deref()
                 .is_none_or(|day| parse_date(day).is_some())
+            && self.for_instance_ids.len() <= MAX_INSTANCES
+            && self
+                .for_instance_ids
+                .iter()
+                .enumerate()
+                .all(|(at, id)| !id.0.is_nil() && !self.for_instance_ids[..at].contains(id))
     }
 
     /// The period after `billed` periods, whether it is still to be billed or not.
@@ -315,6 +332,28 @@ pub(crate) mod tests {
         );
         assert!(!terms("year", "9999-06-01", None).valid());
         assert!(!terms("year", "2027-02-30", None).valid());
+    }
+
+    #[test]
+    fn a_contract_names_each_machine_once() {
+        let own = |ids: &[u128]| Terms {
+            for_instance_ids: ids
+                .iter()
+                .map(|id| InstanceId(Uuid::from_u128(*id)))
+                .collect(),
+            ..terms("year", "2027-01-01", None)
+        };
+        assert!(own(&[]).valid() && own(&[1, 2]).valid());
+        assert!(!own(&[1, 2, 1]).valid() && !own(&[0]).valid());
+        assert!(!own(&(1..=101).collect::<Vec<_>>()).valid());
+        let saved = serde_json::to_value(own(&[1])).unwrap();
+        assert_eq!(saved["for_instance_ids"], json!([Uuid::from_u128(1)]));
+        assert!(
+            serde_json::to_value(own(&[]))
+                .unwrap()
+                .get("for_instance_ids")
+                .is_none()
+        );
     }
 
     #[test]

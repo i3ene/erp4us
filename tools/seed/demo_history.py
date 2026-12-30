@@ -1067,12 +1067,17 @@ class History:
             "command_id": self.uuid("invoice", "direct"), "offer": offer(8, "support", "1.5", "H", "110"),
             "service_period": {"from": self.day(-1), "to": self.day(0)}, "payment_days": 21}, expect=(200, 201))
         self.count("direct_invoices")
-        # The maintenance contract is due now; the licence of this month is billed.
+        # The maintenance contract is due now and names the machine of its customer, which wants
+        # maintenance twice a year; the licence of this month is billed.
+        machine = self.delivered(f"PS-{self.today.year}-0001")
+        self.inventory.call("PUT", f"/v1/inventory/instances/{machine}/maintenance", {"every_months": 6})
         month = self.today.replace(day=1).isoformat()
-        for key, customer, amount, interval, start in (("maintenance", 9, "1800", "year", self.day(-2)),
-                                                       ("licence", 10, "49", "month", month)):
+        for key, customer, amount, interval, start, covers in (
+                ("maintenance", 0, "1800", "year", self.day(-2), [machine]),
+                ("licence", 10, "49", "month", month, [])):
             own = {"id": self.uuid("recurring-invoice", key), "title": self.text[key], "interval": interval,
-                   "starts_on": start, "offer": offer(customer, key, "1", "LS", amount)}
+                   "starts_on": start, "for_instance_ids": covers,
+                   "offer": offer(customer, key, "1", "LS", amount)}
             self.sales.call("POST", "/v1/sales/recurring-invoices", own, expect=(200, 201))
             self.count("recurring_invoices")
         self.sales.call("POST", f"/v1/sales/recurring-invoices/{own['id']}/invoices", {
