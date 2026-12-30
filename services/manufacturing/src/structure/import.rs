@@ -78,6 +78,9 @@ struct Node {
     purchase_price: Option<PriceHint>,
     #[serde(default)]
     net_weight_kg: Option<String>,
+    /// The version of an assembly whose own list exists already and stays as it is.
+    #[serde(default)]
+    revision: Option<String>,
     #[serde(default)]
     components: Vec<Node>,
 }
@@ -461,7 +464,15 @@ impl Plan {
             },
         );
         if node.components.is_empty() {
-            return Some((sku.to_owned(), count?, None));
+            return Some((sku.to_owned(), count?, node.revision.clone()));
+        }
+        if node.revision.is_some() {
+            Self::issue(
+                issues,
+                "ambiguous_revision",
+                sku,
+                format!("{sku} names either its components or the version that has them"),
+            );
         }
         if above.iter().any(|known| known == sku) {
             Self::issue(issues, "cycle", sku, format!("{sku} contains itself"));
@@ -529,6 +540,7 @@ impl Plan {
             supplier: None,
             purchase_price: None,
             net_weight_kg: command.net_weight_kg.clone(),
+            revision: None,
             components: command.components.iter().map(Node::clone_shallow).collect(),
         };
         let mut plan = Self::default();
@@ -620,6 +632,7 @@ impl Node {
             supplier: self.supplier.clone(),
             purchase_price: self.purchase_price.clone(),
             net_weight_kg: self.net_weight_kg.clone(),
+            revision: self.revision.clone(),
             components: self.components.iter().map(Self::clone_shallow).collect(),
         }
     }
@@ -871,6 +884,30 @@ async fn compare(app: &App, scope: Scope, plan: &mut Plan) -> Reply<Vec<Found>> 
         });
     }
     Ok(all)
+}
+
+/// Every version a line names must be there before anything is written.
+async fn named_versions(app: &App, scope: Scope, plan: &Plan) -> Reply<Vec<Issue>> {
+    let built: BTreeSet<&str> = plan.assemblies.iter().map(|a| a.key.0.as_str()).collect();
+    let named: BTreeSet<(&str, &str)> = plan
+        .assemblies
+        .iter()
+        .flat_map(|assembly| &assembly.lines)
+        .filter(|(sku, ..)| !built.contains(sku.as_str()))
+        .filter_map(|(sku, _, revision)| Some((sku.as_str(), revision.as_deref()?)))
+        .collect();
+    let mut issues = Vec::new();
+    for (sku, revision) in named {
+        if store::get(&app.boms, scope, sku, revision).await?.is_none() {
+            Plan::issue(
+                &mut issues,
+                "unknown_revision",
+                sku,
+                format!("{sku} has no bill of materials {revision}"),
+            );
+        }
+    }
+    Ok(issues)
 }
 
 fn uncounted() -> Api {
@@ -1363,7 +1400,8 @@ pub(super) async fn import(State(app): State<App>, uri: Uri, request: Request) -
             ));
         }
         let stock = stock_units(&bearer, scope, &plan).await?;
-        let issues = plan.count_in(&stock);
+        let mut issues = plan.count_in(&stock);
+        issues.extend(named_versions(&app, scope, &plan).await?);
         if !issues.is_empty() {
             return Err(refused(issues));
         }
@@ -1526,6 +1564,7 @@ mod tests {
             supplier: None,
             purchase_price: None,
             net_weight_kg: None,
+            revision: None,
             components,
         }
     }

@@ -187,6 +187,17 @@ def checks(port, md, call):
     status, problem = send(port, structure("6"))
     assert (status, problem["code"]) == (409, "draft_exists"), problem
 
+    # An assembly with its own list is used in the version the line names; an unknown one is refused.
+    bench = {"sku": "NM-BENCH", "name": "Test bench", "components": [
+        {"sku": "NM-FRAME", "name": "Machine frame", "quantity": "2", "revision": "v1.0"}]}
+    status, report = send(port, bench)
+    assert status == 201 and [r["identifier"] for r in report["revisions"]] == ["NM-BENCH/draft"], report
+    used = call.ok(200, "GET", f"{BOMS}/NM-BENCH/draft", subject=AUTHOR)["lines"]
+    assert [(line["sku"], line["pieces"], line["revision"]) for line in used] == [("NM-FRAME", 2, "v1.0")], used
+    bench["components"][0]["revision"] = "v7.0"
+    status, problem = send(port, bench, dry_run=True)
+    assert status == 422 and [i["code"] for i in problem["issues"]] == ["unknown_revision"], problem
+
     # Bad structures are refused as a whole; without the draft grant nothing happens.
     bad = structure()
     bad["components"][1]["unit"] = "KG"
