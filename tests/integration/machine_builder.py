@@ -354,9 +354,12 @@ def service_order(customer, prices):
     """A confirmed order over services at flat rates, all done; `prices` is one amount per line."""
     lines = [{"sku": SERVICE, "quantity": {"value": "1", "unit": "LS"}, "unit_price": {
         "amount": amount, "currency": "EUR", "per": {"value": "1", "unit": "LS"}}} for amount in prices]
-    order_id = str(uuid4())
-    status, _, order = sales(ORDERS, {"id": order_id, "offer": {"customer_id": customer["id"], "lines": lines}})
-    assert status == 201, (status, order)
+    order_id, product = str(uuid4()), str(uuid4())
+    status, _, order = sales(ORDERS, {"id": order_id, "offer": {"customer_id": customer["id"], "lines": lines},
+                                      "for_instance_id": product})
+    assert status == 201 and order["for_instance_id"] == product, (status, order)
+    listed = sales(f"/v1/sales/order-directory/combined?for_instance_id={product}")[2]["items"]
+    assert [item["order"]["id"] for item in listed] == [order_id], listed
     status, _, order = sales(f"{ORDERS}/{order_id}/confirmation", command(expected_revision=order["revision"]))
     assert status == 200, (status, order)
     for line in order["lines"]:
@@ -901,6 +904,13 @@ def main():
     assert f'({first["delivery_note_number"]})'.encode() in pdf
     assert printed("Teillieferung: Die offenen Mengen folgen mit einer späteren Lieferung.") in pdf
     assert f"(S/N: {first_serial})".encode() in pdf
+    parcels = f"/v1/inventory/shipments/{first_id}/parcels"
+    parcel = {"carrier": "DHL", "tracking_number": "00340434161094042557"}
+    assert call(parcels, {"parcels": [parcel]}, origin=INVENTORY, method="PUT")[0] == 403
+    for sent in ([], [parcel]):
+        status, _, noted = call(parcels, {"parcels": sent}, origin=INVENTORY, subject=SHIPPER, method="PUT")
+        assert status == 200 and noted.get("parcels", []) == sent, (status, noted)
+    assert shippable(order["id"])[0]["shipments"][0]["parcels"] == [parcel]
 
     # The supplier delivers a newer compatible release on the second trip.
     ordered_version = machine_po["lines"][0]["article_version"]

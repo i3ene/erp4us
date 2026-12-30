@@ -30,7 +30,7 @@ use nabs_owner_http::problem::Problem;
 use serde::{Deserialize, Serialize};
 use std::{collections::HashMap, time::Duration};
 
-const CHANGES: &str = "instance_changes";
+pub(super) const CHANGES: &str = "instance_changes";
 const READ: &str = "inventory.instance.read";
 const WRITE: &str = "inventory.instance.change";
 const INVALID: StatusCode = StatusCode::UNPROCESSABLE_ENTITY;
