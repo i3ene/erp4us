@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Not Another Business System — Manufacturing planning
-  version: 1.22.0
+  version: 1.23.0
   description: Gross planning against stored, revisioned manufacturing structures; BOM authoring with multi-level explosion and where-used navigation; BOM import from CAD or PDM systems as drafts; measured planning definitions and run release; and assembly orders that build a Sales order line from its released BOM. Manufacturing posts no stock itself; Inventory books assembly orders and measured runs.
 security:
   - AccessToken: []
@@ -2293,6 +2293,7 @@ components:
             code: { type: string, minLength: 1, maxLength: 32 }
             lead_time_days: { type: integer, minimum: 0, maximum: 365 }
             article_number: { type: string, minLength: 1, maxLength: 64 }
+        revision: { type: string, minLength: 1, maxLength: 32, description: 'The version (or draft) of an assembly that has its own bill of materials already and is used as it is; without components. It must exist (unknown_revision).' }
         components:
           type: array
           description: The parts of an assembly; absent or empty for a bought part.

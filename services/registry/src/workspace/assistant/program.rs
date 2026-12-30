@@ -358,6 +358,19 @@ impl Proposable {
                 json!({
                     "article": text("SKU of the article that is built", 120),
                     "lines": measured_lines(parts_list::MAX_LINES),
+                    "assemblies": {
+                        "type": "array", "minItems": 1, "maxItems": parts_list::MAX_ASSEMBLIES,
+                        "description": "Parts of it that are built too and have no list yet, on any level",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "article": text("SKU, also named in a line", 120),
+                                "lines": measured_lines(parts_list::MAX_LINES),
+                            },
+                            "required": ["article", "lines"],
+                            "additionalProperties": false,
+                        },
+                    },
                 }),
                 &["article", "lines"],
             ),
@@ -591,6 +604,7 @@ impl Proposable {
             Kind::BillOfMaterials => Command::BillOfMaterials {
                 of: of("article")?,
                 lines: measured(arguments.get("lines"), parts_list::MAX_LINES)?,
+                assemblies: assemblies(arguments.get("assemblies"))?,
             },
             Kind::PartnerRegistration => Command::Partner {
                 role: match of("role")?.as_str() {
@@ -868,6 +882,30 @@ fn measured(lines: Option<&Value>, most: usize) -> Result<Vec<Wanted>, InvalidAr
         .collect()
 }
 
+/// The assemblies proposed together with the one that uses them.
+fn assemblies(value: Option<&Value>) -> Result<Vec<(String, Vec<Wanted>)>, InvalidArguments> {
+    let Some(value) = value.filter(|value| !value.is_null()) else {
+        return Ok(Vec::new());
+    };
+    value
+        .as_array()
+        .filter(|all| all.len() <= parts_list::MAX_ASSEMBLIES)
+        .ok_or(InvalidArguments)?
+        .iter()
+        .map(|assembly| {
+            let known = |key: &String| ["article", "lines"].contains(&key.as_str());
+            let assembly = assembly
+                .as_object()
+                .filter(|assembly| assembly.keys().all(known))
+                .ok_or(InvalidArguments)?;
+            Ok((
+                said(assembly.get("article"))?,
+                measured(assembly.get("lines"), parts_list::MAX_LINES)?,
+            ))
+        })
+        .collect()
+}
+
 fn amount(value: &Value, unit: Option<String>) -> Result<Amount, InvalidArguments> {
     let unit = unit.map(|unit| {
         super::register::unit_code(&unit).map_or_else(|| unit.to_uppercase(), str::to_owned)
@@ -915,6 +953,8 @@ mod tests {
             for (key, schema) in tool.offer().2["properties"].as_object().unwrap() {
                 let value = match key.as_str() {
                     "lines" => json!([{"article": "SPR-2001", "quantity": 4}]),
+                    "assemblies" => json!([{"article": "SPR-2001",
+                        "lines": [{"article": "SPR-2002", "quantity": 2}]}]),
                     "articles" => json!([{"sku": "NM-1", "name": "Teil", "sales_price": "12.50"}]),
                     "classes" => json!([{"name": "Motor", "attributes": [
                         {"name": "Nennspannung", "type": "number", "unit": "V"}]}]),

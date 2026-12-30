@@ -418,6 +418,11 @@ async fn owners(refuse: Arc<AtomicBool>) -> Mock {
             let body: Value = serde_json::from_str(&seen.body).unwrap();
             return Reply::json(201, &json!({"recorded": body}));
         }
+        if seen.path == "/v1/manufacturing/boms:import?dry_run=true" {
+            return Reply::json(200, &json!({"revisions": [
+                {"sku": "NM-2000", "revision": "draft", "identifier": "NM-2000/draft", "outcome": "created"},
+                {"sku": "NM-1000", "revision": "draft", "identifier": "NM-1000/draft", "outcome": "created"}]}));
+        }
         if seen.path == "/v1/classification/classes:check" {
             // Every class is new; "Dauer" is an attribute the company has, in hours.
             let mut said: Value = serde_json::from_str(&seen.body).unwrap();
@@ -1038,6 +1043,28 @@ async fn an_article_and_a_bill_of_materials_are_prepared_with_everything_known()
     assert_eq!(proposal["details"]["lines"][0]["quantity"], cable);
     let summary = proposal["summary"].as_str().unwrap();
     assert!(summary.contains("2.35 M NM-2000"), "{summary}");
+    // An assembly in it gets its own draft with the same confirmation; one with its own list
+    // keeps the version that applies.
+    let body = prepared(
+        "propose_bill_of_materials",
+        &json!({"article": "NM-1000", "lines": [{"article": "NM-2000", "quantity": 2}],
+                "assemblies": [{"article": "NM-2000", "lines": [
+                    {"article": "NM-3000", "quantity": 3}]}]}),
+    )
+    .await;
+    let proposal = &body["proposal"];
+    assert_eq!(
+        proposal["request"]["path"], "/v1/manufacturing/boms:import",
+        "{body}"
+    );
+    let node = &proposal["request"]["body"]["components"][0];
+    assert_eq!(node["quantity"], "2", "{body}");
+    assert_eq!(node["components"][0]["revision"], "v1.1", "{body}");
+    let below = &proposal["details"]["assemblies"][0];
+    assert_eq!(below["exists"], false);
+    assert_eq!(below["lines"][0]["revision"], "v1.1", "{body}");
+    let summary = proposal["summary"].as_str().unwrap();
+    assert!(summary.contains("NM-2000, NM-1000"), "{summary}");
     // One draft per article: the same again finds it.
     let body = prepared(
         "propose_bill_of_materials",

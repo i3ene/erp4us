@@ -436,6 +436,8 @@ pub(super) enum Command {
     BillOfMaterials {
         of: String,
         lines: Vec<Wanted>,
+        /// The assemblies in it that get their own draft with it.
+        assemblies: Vec<(String, Vec<Wanted>)>,
     },
     /// Several new Articles, confirmed as one.
     NewArticles(Vec<Listed>),
@@ -1362,7 +1364,11 @@ pub(super) async fn prepare(command: Command, run: &mut Run<'_>) -> Result<(), S
             day,
             reference,
         } => confirmation::prepare_date(run, &purchase_order, day, reference).await,
-        Command::BillOfMaterials { of, lines } => parts_list::prepare(run, of, lines).await,
+        Command::BillOfMaterials {
+            of,
+            lines,
+            assemblies,
+        } => parts_list::prepare(run, of, lines, assemblies).await,
         Command::Shipment(number) => prepare_shipment(run, &number).await,
         Command::Import(id) => prepare_import(run, id).await,
         Command::NewArticles(articles) => article_list::prepare(run, articles, None).await,
