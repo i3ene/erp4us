@@ -4,7 +4,8 @@
 //! so re-importing an export with gaps loses nothing; only the marker `-` in a price or
 //! `supplier_code` cell clears that value. `supplier_article_number` belongs to the preferred
 //! supplier: an empty cell keeps the stored number while the supplier stays the same, and
-//! `lead_time_days` alone is that supplier's. Where the
+//! `lead_time_days` alone is that supplier's. Other systems write 0 where nothing is entered: a
+//! minimum stock of 0 is none, a weight or tariff number of 0 is like an empty cell. Where the
 //! purchase price is quoted in another way than the sales price, `purchase_currency`,
 //! `purchase_price_per` and `purchase_unit` say so.
 //! `stock_unit` says what a new article is counted in, pieces when it is missing; `minimum_stock`
@@ -461,6 +462,7 @@ fn wanted(
     let preferred_supplier = match (row.get("supplier_code"), row.get("lead_time_days")) {
         (None, None) => Cell::Keep,
         (Some(CLEAR), None | Some(CLEAR)) => Cell::Clear,
+        (None, Some(days)) if stored_supplier.is_none() && zero(days) => Cell::Keep,
         // The supplier stays and only delivers faster or slower.
         (None, Some(days)) if stored_supplier.is_some() && days != CLEAR => {
             match (stored_supplier, whole(days, 0..=365)) {
@@ -525,7 +527,7 @@ fn wanted(
     };
     let minimum_stock = match row.get("minimum_stock") {
         None => Cell::Keep,
-        Some(CLEAR) => Cell::Clear,
+        Some(text) if text == CLEAR || zero(text) => Cell::Clear,
         Some(text) => match decimal(text)
             .and_then(|value| Quantity::parse(&value, &stock_unit).ok())
             .filter(article_commercial::valid_minimum_stock)
@@ -561,6 +563,7 @@ fn wanted(
         |column: &str, rule: &str, read: fn(&str) -> Option<String>| match row.get(column) {
             None => Cell::Keep,
             Some(CLEAR) => Cell::Clear,
+            Some(text) if zero(text) => Cell::Keep,
             Some(text) => read(text).map_or_else(
                 || {
                     errors.push(format!("{column}: {rule}, or - to clear it"));
@@ -613,6 +616,10 @@ fn wanted(
     } else {
         Err(errors)
     }
+}
+
+fn zero(text: &str) -> bool {
+    decimal(text).as_deref() == Some("0")
 }
 
 /// The changed fields; a value the row clears is named `field: cleared`.
@@ -1158,7 +1165,7 @@ mod tests {
             Some(&stored),
         );
         assert_eq!(cleared.unwrap().unwrap().minimum_stock, None);
-        for wrong in ["0", "2.5", "x"] {
+        for wrong in ["2.5", "x"] {
             let errors = wanted_of(&[("sku", "SP-1"), ("name", "Seal"), ("minimum_stock", wrong)])
                 .unwrap_err();
             assert!(
@@ -1166,6 +1173,43 @@ mod tests {
                 "{wrong}: {errors:?}"
             );
         }
+    }
+
+    #[test]
+    fn a_zero_of_another_system_is_nothing_entered() {
+        let zeros = [
+            ("sku", "SP-1"),
+            ("name", "Seal"),
+            ("kind", "spare_part"),
+            ("minimum_stock", "0,00"),
+            ("net_weight_kg", "0,000"),
+            ("tariff_number", "0"),
+            ("lead_time_days", "0"),
+        ];
+        let facts = facts_of(&zeros, None).unwrap().unwrap();
+        assert_eq!(facts.minimum_stock, None);
+        assert_eq!(facts.net_weight_kg, None);
+        assert_eq!(facts.tariff_number, None);
+        assert_eq!(facts.preferred_supplier, None);
+
+        // The file says there is no minimum; what it does not know stays.
+        let stored = facts_of(
+            &[
+                ("sku", "SP-1"),
+                ("name", "Seal"),
+                ("kind", "spare_part"),
+                ("minimum_stock", "20"),
+                ("net_weight_kg", "2,5"),
+                ("tariff_number", "85015100"),
+            ],
+            None,
+        )
+        .unwrap()
+        .unwrap();
+        let updated = facts_of(&zeros, Some(&stored)).unwrap().unwrap();
+        assert_eq!(updated.minimum_stock, None);
+        assert_eq!(updated.net_weight_kg, stored.net_weight_kg);
+        assert_eq!(updated.tariff_number, stored.tariff_number);
     }
 
     #[test]
