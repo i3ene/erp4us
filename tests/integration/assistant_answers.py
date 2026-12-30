@@ -19,6 +19,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Thread
 from urllib.parse import parse_qs, urlsplit
+from zoneinfo import ZoneInfo
 
 import identity_fixture as identity
 from fixture_mongo import fixture_replica_databases
@@ -381,7 +382,7 @@ def verify_partner_notes(port, writes):
     """What was said on the phone, and coming back to it on the day."""
     before = len(writes)
     notes = f"/v1/workspace/partners/{SUPPLIER_ID}/notes"
-    today = str(datetime.now(timezone.utc).date())
+    today = str(datetime.now(ZoneInfo("Europe/Berlin")).date())
     note = {"id": str(uuid.uuid4()), "text": "Asked for the new price list", "remind_on": today}
     proposal_call(port, "POST", notes, (201,), body=note)
     assert proposal_call(port, "POST", notes, (200,), body=note)["text"] == note["text"]
@@ -541,13 +542,15 @@ def verify_working_time(port, writes):
     proposal_call(port, "POST", TIME, (201,), body=by_number)
     proposal_call(port, "POST", TIME, (409,), body={**by_number, "minutes": 17})
     proposal_call(port, "POST", f"{TIME}/{by_number['id']}/correct", (200,), body={"minutes": 0})
-    # What somebody east of here did "tomorrow" is not of today.
+    # What somebody east of here did "tomorrow" is not of today. Around midnight in Berlin
+    # it is that day here too, and nobody lives in a later one yet.
     tomorrow = str(datetime.now(timezone.utc).date() + timedelta(days=1))
-    today = ask(port, "Meine Stunden heute")["answer"]
-    later = {**by_number, "id": str(uuid.uuid4()), "minutes": 67, "day": tomorrow}
-    proposal_call(port, "POST", TIME, (201,), body=later)
-    assert ask(port, "Meine Stunden heute")["answer"] == today
-    proposal_call(port, "POST", f"{TIME}/{later['id']}/correct", (200,), body={"minutes": 0})
+    if tomorrow != str(datetime.now(ZoneInfo("Europe/Berlin")).date()):
+        today = ask(port, "Meine Stunden heute")["answer"]
+        later = {**by_number, "id": str(uuid.uuid4()), "minutes": 67, "day": tomorrow}
+        proposal_call(port, "POST", TIME, (201,), body=later)
+        assert ask(port, "Meine Stunden heute")["answer"] == today
+        proposal_call(port, "POST", f"{TIME}/{later['id']}/correct", (200,), body={"minutes": 0})
     # An old "break" does not end what was begun since.
     said("Ich arbeite jetzt an SF-7")
     old = ask(port, "Pause")["proposal"]
@@ -584,7 +587,7 @@ def verify_demo_hours(port):
         client = Client(f"http://127.0.0.1:{port}", identity.DEMO_TENANT, organization, bearer)
         history = object.__new__(demo_history.History)
         history.profile, history.counts, history.registry = f"machine-builder-{company}", {}, client
-        history.today = datetime.now(timezone.utc).date()
+        history.today = datetime.now(ZoneInfo("Europe/Berlin")).date()
         seed = object.__new__(demo_functions.Functions)
         seed.history, seed.text, seed.shop = history, demo_functions.TEXTS[company], False
         seed.company_functions()
