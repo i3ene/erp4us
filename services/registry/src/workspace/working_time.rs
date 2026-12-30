@@ -273,6 +273,11 @@ impl Store {
         Ok(self.functions.of(scope).await?.working_time)
     }
 
+    /// Whether the company keeps goods in stock.
+    pub(super) async fn warehouse(&self, scope: Scope) -> Result<bool, StatusCode> {
+        Ok(self.functions.of(scope).await?.warehouse)
+    }
+
     pub(super) async fn running(&self, scope: Scope) -> Result<Option<Running>, StatusCode> {
         Ok(bounded(self.running.find_one(doc! {"_id": person(scope)}))
             .await

@@ -22,6 +22,7 @@ pub(super) enum View {
     Management,
     Sales,
     Purchasing,
+    /// Only where the company keeps goods in stock.
     Warehouse,
     /// Only where the company assembles to order.
     Production,
@@ -251,6 +252,18 @@ async fn assembles(workspace: &Workspace, headers: &HeaderMap, gathered: &Gather
     }
 }
 
+/// The viewpoints of what the person may read, without the parts the company does without.
+fn offered(allowed: impl Fn(&str) -> bool, production: bool, warehouse: bool) -> Vec<View> {
+    ALL.into_iter()
+        .filter(|view| allowed(view.read()))
+        .filter(|view| match view {
+            View::Production => production,
+            View::Warehouse => warehouse,
+            _ => true,
+        })
+        .collect()
+}
+
 /// The items of one viewpoint, the most important first.
 struct Viewed {
     view: View,
@@ -387,10 +400,11 @@ async fn viewed(
     let allowed = |permission: &str| may(workspace, headers, permission);
     let production =
         allowed(View::Production.read()) && { assembles(workspace, headers, &gathered).await };
-    let offered: Vec<View> = ALL
-        .into_iter()
-        .filter(|view| allowed(view.read()) && (*view != View::Production || production))
-        .collect();
+    let warehouse = match workspace.owners.time() {
+        Some(store) => store.warehouse(gathered.scope).await?,
+        None => true,
+    };
+    let offered = offered(allowed, production, warehouse);
     if offered.is_empty() {
         return Err(StatusCode::FORBIDDEN);
     }
@@ -491,6 +505,26 @@ mod tests {
         };
         assert!(late("2026-12-16") > late("2026-12-19"));
         assert_eq!(late("2026-11-01"), late("2026-12-16"));
+    }
+
+    #[test]
+    fn a_company_without_a_warehouse_or_assembly_gets_no_viewpoint_for_it() {
+        let own = |production, warehouse| {
+            offered(
+                |read| read != "procurement.purchase-order.read",
+                production,
+                warehouse,
+            )
+        };
+        let all = [
+            View::Management,
+            View::Sales,
+            View::Warehouse,
+            View::Production,
+        ];
+        assert_eq!(own(true, true), all);
+        assert_eq!(own(false, true), all[..3]);
+        assert_eq!(own(false, false), all[..2]);
     }
 
     #[test]

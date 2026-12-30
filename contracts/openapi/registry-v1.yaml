@@ -731,8 +731,8 @@ paths:
       description: 'Any member of the company. The open items of the task list (the same owner reads, one source per
         status) seen from one role''s viewpoint, for every source the caller may read: management (exceptions only:
         blocked and at-risk orders, overdue purchase orders and invoices, orders to ship, supplier invoices with an
-        exception), sales, purchasing, warehouse, and production where Manufacturing reports assembly switched on with
-        a released bill of materials. views lists the viewpoints the caller may use; default follows their predefined
+        exception), sales, purchasing, warehouse unless the company switched it off, and production where Manufacturing
+        reports assembly switched on with a released bill of materials. views lists the viewpoints the caller may use; default follows their predefined
         role (administrator: management), else their permissions. Items are sorted by business impact (the kind of
         step, its severity, then how late or near its date is), not by date only. taken_over_by names a present
         colleague who took the step over. A list that could not be read completely is named in incomplete. Reads never
