@@ -7,6 +7,7 @@
 //! same supplier article number, the same attribute values, or (partners) the same company mail
 //! domain. Each candidate names the reasons it was found for.
 use crate::{
+    article_search::normalize_name,
     domain::Scope,
     http::{authorize, problem, unavailable},
     store::{ATTRIBUTE_TEXT, Store, attribute_texts},
@@ -91,7 +92,7 @@ const LEGAL_FORMS: &[&str] = &[
     "nv",
     "und",
     "and",
-    "haftungsbeschrankt",
+    "haftungsbeschraenkt",
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -170,7 +171,7 @@ struct Keys {
 /// partners, sorted, so "Muster GmbH & Co. KG" and "muster kg" meet. Numbers keep their
 /// decimals, order and repeats: "5 kW" is not "1,5 kW", and "20 x 2" is not "2 x 20".
 fn name_key(name: &str, partner: bool) -> String {
-    let characters: Vec<char> = name.to_lowercase().chars().collect();
+    let characters: Vec<char> = normalize_name(name).chars().collect();
     let digit = |index: Option<usize>| {
         index
             .and_then(|index| characters.get(index))
@@ -180,10 +181,6 @@ fn name_key(name: &str, partner: bool) -> String {
         .iter()
         .enumerate()
         .map(|(index, c)| match c {
-            'ä' => 'a',
-            'ö' => 'o',
-            'ü' => 'u',
-            'ß' => 's',
             ',' | '.' if digit(index.checked_sub(1)) && digit(Some(index + 1)) => '.',
             c if c.is_alphanumeric() => *c,
             _ => ' ',
@@ -662,8 +659,12 @@ mod tests {
     #[test]
     fn partners_meet_by_name_without_legal_form_and_company_domain() {
         let records = vec![
-            partner(1, "Muster GmbH & Co. KG", "Eva Muster <eva@muster.example>"),
-            partner(2, "Muster KG", "einkauf@other.example"),
+            partner(1, "Müster GmbH & Co. KG", "Eva Muster <eva@muster.example>"),
+            partner(
+                2,
+                "Muester UG (haftungsbeschränkt)",
+                "einkauf@other.example",
+            ),
             partner(3, "Anders AG", "ben@muster.example"),
             partner(4, "Privat A", "a@gmail.com"),
             partner(5, "Privat B", "b@gmail.com"),

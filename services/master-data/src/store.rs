@@ -3,7 +3,7 @@ use crate::domain::{Article, ArticleNameMatches, ArticlePage, ArticleSummary, Sc
 use crate::{object_storage::ObjectStorage, units::Unit};
 use mongodb::{
     ClientSession, Collection, Database, IndexModel,
-    bson::{Document, doc, to_document},
+    bson::{Bson, Document, doc, to_document},
     error::{Error, ErrorKind, WriteFailure},
     options::{Collation, Hint, IndexOptions, ReturnDocument},
 };
@@ -95,11 +95,15 @@ impl Store {
         &self.outbox
     }
 
-    /// Articles saved before a text was found inside a word get those keys.
+    /// Articles saved before a text was found inside a word, or an umlaut by its spelling with
+    /// "e", get those keys.
     async fn complete_search_keys(articles: &Collection<Article>) -> mongodb::error::Result<()> {
         let articles = articles.clone_with_type::<Document>();
         let mut cursor = articles
-            .find(doc! { SEARCH_KEYS: { "$not": { "$regex": "^s:" } } })
+            .find(doc! { "$or": [
+                { SEARCH_KEYS: { "$not": { "$regex": "^s:" } } },
+                { SEARCH_KEYS: { "$regex": article_search::UMLAUT_KEYS } },
+            ] })
             .projection(doc! { "sku": 1, "name": 1, ATTRIBUTE_TEXT: 1, SEARCH_KEYS: 1 })
             .await?;
         while cursor.advance().await? {
@@ -110,8 +114,8 @@ impl Store {
                 continue;
             };
             let keys = article_search::index_keys_with(sku, name, &attribute_texts(&row));
-            let saved = row.get_array(SEARCH_KEYS).map_or(0, Vec::len);
-            if saved != keys.len() {
+            let saved = row.get_array(SEARCH_KEYS).into_iter().flatten();
+            if !saved.filter_map(Bson::as_str).eq(&keys) {
                 articles
                     .update_one(
                         doc! { "_id": id, "name": name },
@@ -212,7 +216,7 @@ impl Store {
                     .build(),
             )
             .await?;
-        // Thousands of older articles take a while; until then they are found as before.
+        // Thousands of older articles take a while; until then a word with an umlaut can miss one.
         let older = articles.clone();
         tokio::spawn(async move {
             if let Err(error) = Self::complete_search_keys(&older).await {
