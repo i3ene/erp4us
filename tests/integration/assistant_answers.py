@@ -141,6 +141,12 @@ def owner_facts(path, query):
         return 200, BUILT
     if path == f"/v1/manufacturing/workload/orders/{ORDER_ID}/steps":
         return 200, {"order_id": ORDER_ID, "revision": 0, "steps": [STEP]}
+    if path == "/v1/manufacturing/workload":
+        # Milled, but nobody said that the parts were sawn first.
+        sawing = {"id": SAWING, "title": "Sawing", "hours": "1"}
+        return 200, {"truncated": False, "jobs": [
+            {"kind": "order", "id": ORDER_ID, "number": "SO-00000042", "customer": "Synthetic Bakery",
+             "steps": [sawing, {**STEP, "done": {"day": "2026-12-29"}}]}]}
     if path == "/v1/manufacturing/assemblable-articles":
         return 200, {"items": [{"sku": sku, "assemblable": sku == BUILT["sku"], "revisions": []}
                                for sku in query["skus"]]}
@@ -469,6 +475,8 @@ def verify_actions(port, writes):
 
 FUNCTIONS = "/v1/registry/functions"
 TIME = "/v1/workspace/working-time"
+SAWING = "7c0b1d52-3a47-4c1c-9a55-0d5a5b0c4e02"
+FOREMAN = "synthetic-sales-observer"
 STEP = {"id": "7c0b1d52-3a47-4c1c-9a55-0d5a5b0c4e01", "title": "Milling", "hours": "4"}
 
 
@@ -555,6 +563,7 @@ def verify_working_time(port, writes):
     on_order = proposal_call(port, "GET", f"{TIME}/records/sales_order/{ORDER_ID}", (200,))
     assert on_order["minutes"] == 315, on_order
     assert on_order["steps"] == [{"id": STEP["id"], "title": "Milling", "minutes": 45}], on_order
+    verify_foreman(port, on_step)
     # The order and its step are two favourites.
     for favourite in (order, milling):
         kept = proposal_call(port, "POST", mark, (200,), body={"subject": favourite, "favourite": True})["favourites"]
@@ -599,6 +608,35 @@ def verify_working_time(port, writes):
     assert len(proposal_call(port, "GET", TIME, (200,))["items"]) == 1
     # Nothing of it went to another owner.
     assert len(writes) == before
+
+
+def verify_foreman(port, on_step):
+    """What does not fit together is listed; the foreman corrects the time of others, for all to see."""
+    checks = "/v1/workspace/order-checks"
+    # The hours that name no step may have been milling, so there are enough.
+    found = proposal_call(port, "GET", checks, (200,), subject=FOREMAN)
+    assert found["times"] is True and [(item["kind"], [step["title"] for step in item["steps"]])
+                                       for item in found["items"]] == [("step_skipped", ["Sawing"])], found
+    twice = {**on_step, "id": str(uuid.uuid4())}
+    proposal_call(port, "POST", TIME, (201,), body=twice)
+    found = proposal_call(port, "GET", checks, (200,), subject=FOREMAN)["items"]
+    assert [item["kind"] for item in found] == ["step_skipped", "same_time_twice"], found
+    assert (found[1]["minutes"], found[1]["steps"]) == (45, [{"id": STEP["id"], "title": "Milling"}]), found
+    proposal_call(port, "GET", checks, (403,))
+    record = f"{TIME}/records/sales_order/{ORDER_ID}?entries=true"
+    proposal_call(port, "GET", record, (403,))
+    entries = proposal_call(port, "GET", record, (200,), subject="synthetic-reader")["entries"]
+    assert twice["id"] in [entry["id"] for entry in entries] and entries[0]["person"], entries
+    entry = f"{TIME}/{twice['id']}/correct"
+    proposal_call(port, "POST", entry, (200,), body={"minutes": 20, "note": "Two parts"}, subject=FOREMAN)
+    proposal_call(port, "POST", entry, (422,), body={"minutes": 1440}, subject=FOREMAN)
+    left = proposal_call(port, "POST", entry, (200,), body={"minutes": 0}, subject=FOREMAN)["entry"]
+    assert [change["minutes"] for change in left["changes"]] == [45, 20], left
+    # The person still sees it, and may take it off for good.
+    own = next(item for item in proposal_call(port, "GET", TIME, (200,))["items"] if item["id"] == twice["id"])
+    assert own["minutes"] == 0 and own["changes"] == left["changes"], own
+    assert own["changes"][0]["by"]["id"] != identity.ACTOR, own
+    proposal_call(port, "POST", entry, (200,), body={"minutes": 0})
 
 
 def verify_demo_hours(port):
@@ -647,6 +685,9 @@ def exercise(mongo_uri, directory):
     policy["principals"]["synthetic-reader"]["grants"] = grant(
         *PROCESS, *ACTIONS, "registry.working-time.record", "registry.working-time.read")
     policy["principals"]["synthetic-editor"]["grants"] = grant("sales.order.read")
+    policy["principals"][FOREMAN]["grants"] = grant(
+        "manufacturing.workload.read", "registry.working-time.record", "registry.working-time.read",
+        "registry.working-time.correct")
     policy_path.write_text(json.dumps(policy))
     config_file = directory / "workspace.json"
     env = env | {"NABS_WORKSPACE_INTENT_CONFIG": str(config_file)}

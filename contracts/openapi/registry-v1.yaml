@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Not Another Business System — Registry
-  version: 1.6.0
+  version: 1.7.0
   description: 'Registry''s API: the Workspace assistant''s goals and proposals, attention today and partner files,
     tasks, the inbox, personal list columns, model administration, users, roles and API accesses, and the reviewed
     Article observer. One contract for one service; each area is a tag.'
@@ -1257,7 +1257,7 @@ paths:
     post:
       operationId: correctWorkingTime
       description: >-
-        Change one's own entry; only the fields given change. 0 minutes remove it. For the work running now, minutes say how long it has been going on so far. With `expected_revision`, 409 when it was corrected since. 422 when the day would have more than 24 hours.
+        Change one's own entry, or with registry.working-time.correct the finished one of somebody else; only the fields given change. The entry keeps what it said before in `changes`. 0 minutes remove one's own entry; somebody else's stays with 0 minutes. For the work running now, minutes say how long it has been going on so far. With `expected_revision`, 409 when it was corrected since. 422 when the day would have more than 24 hours.
       requestBody:
         required: true
         content:
@@ -1285,6 +1285,29 @@ paths:
           $ref: '#/components/responses/Problem'
       tags:
       - Working time
+  /v1/workspace/order-checks:
+    parameters:
+    - $ref: '#/components/parameters/Tenant'
+    - $ref: '#/components/parameters/Organization'
+    get:
+      operationId: checkOrders
+      description: >-
+        Reports from the workshop on open orders that do not fit together, for a person to look at; nothing is blocked. Requires manufacturing.workload.read. Working time is compared too when the company records it and the caller holds registry.working-time.read. Time that names no step may belong to any step of its order, and differences under 30 minutes are left out.
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OrderChecks'
+        '401':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/Problem'
+        '503':
+          $ref: '#/components/responses/Problem'
+      tags:
+      - Working time
   /v1/workspace/working-time/records/{kind}/{id}:
     parameters:
     - $ref: '#/components/parameters/Tenant'
@@ -1300,6 +1323,13 @@ paths:
       schema:
         type: string
         format: uuid
+    - in: query
+      name: entries
+      required: false
+      schema:
+        type: boolean
+        default: false
+      description: Also the single entries, the newest first; requires registry.working-time.read.
     get:
       operationId: workingTimeOnRecord
       description: >-
@@ -3726,9 +3756,9 @@ components:
           format: date
         minutes:
           type: [integer, 'null']
-          minimum: 1
+          minimum: 0
           maximum: 1440
-          description: Null while nobody said how long forgotten work really took.
+          description: Null while nobody said how long forgotten work really took; 0 when somebody else took it off.
         started_at:
           type: [string, 'null']
           format: date-time
@@ -3741,6 +3771,38 @@ components:
           type: integer
           minimum: 0
           description: Counts the corrections; send it back as expected_revision.
+        changes:
+          type: array
+          maxItems: 20
+          description: What the entry said before each correction and who corrected it, the oldest first; the first and the latest are kept.
+          items:
+            type: object
+            additionalProperties: false
+            required: [at, by, subject, day, minutes, note]
+            properties:
+              at:
+                type: string
+                format: date-time
+              by:
+                type: object
+                required: [id, name]
+                properties:
+                  id:
+                    type: string
+                    format: uuid
+                  name:
+                    type: [string, 'null']
+              subject:
+                $ref: '#/components/schemas/WorkingTimeSubject'
+              day:
+                type: string
+                format: date
+              minutes:
+                type: [integer, 'null']
+                minimum: 0
+                maximum: 1440
+              note:
+                type: [string, 'null']
         person:
           type: object
           description: Only when others' entries were asked for.
@@ -3751,6 +3813,58 @@ components:
               format: uuid
             name:
               type: [string, 'null']
+    OrderChecks:
+      type: object
+      additionalProperties: false
+      required: [items, times, truncated]
+      properties:
+        items:
+          type: array
+          maxItems: 200
+          items:
+            type: object
+            additionalProperties: false
+            required: [kind, order_id, order_number, customer, steps]
+            properties:
+              kind:
+                type: string
+                enum: [step_skipped, steps_open, pieces_open, same_time_twice, too_little_time, too_much_time]
+                description: >-
+                  step_skipped: a later step is done, these are not. steps_open: the pieces are finished, these steps are not. pieces_open: all steps are done, the pieces are not finished. same_time_twice: the same person, day, work, duration and note more than once. too_little_time: less than half the planned time on what is done. too_much_time: more than one and a half times the planned time.
+              order_id:
+                type: string
+                format: uuid
+              order_number:
+                type: [string, 'null']
+              customer:
+                type: [string, 'null']
+              steps:
+                type: array
+                description: The steps to look at; empty when it is about the whole order.
+                items:
+                  type: object
+                  additionalProperties: false
+                  required: [id, title]
+                  properties:
+                    id:
+                      type: string
+                      format: uuid
+                    title:
+                      type: string
+              minutes:
+                type: integer
+              planned_minutes:
+                type: integer
+              day:
+                type: string
+                format: date
+              person:
+                type: string
+        times:
+          type: boolean
+          description: Whether working time was compared too.
+        truncated:
+          type: boolean
     WorkingTimeList:
       type: object
       additionalProperties: false
@@ -3978,6 +4092,12 @@ components:
                 type: [string, 'null']
               minutes:
                 type: integer
+        entries:
+          type: array
+          maxItems: 2001
+          description: Only when asked for.
+          items:
+            $ref: '#/components/schemas/WorkingTimeEntry'
     Absence:
       type: object
       required:

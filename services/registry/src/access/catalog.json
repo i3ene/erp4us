@@ -154,6 +154,7 @@
     {"id": "registry.functions.manage", "area": "administration", "label": "Choose which functions the company uses", "de": "Festlegen, welche Funktionen die Firma nutzt"},
     {"id": "registry.working-time.record", "area": "production", "label": "Record one's own working time", "de": "Eigene Arbeitszeit erfassen"},
     {"id": "registry.working-time.read", "area": "production", "label": "View everybody's working time", "de": "Arbeitszeiten aller ansehen"},
+    {"id": "registry.working-time.correct", "area": "production", "label": "Correct others' working time", "de": "Arbeitszeiten anderer korrigieren"},
     {"id": "registry.observer.discover", "area": "administration", "label": "View the change observer", "de": "Änderungsbeobachter ansehen"},
     {"id": "registry.observer.manage", "area": "administration", "label": "Switch the change observer on and off", "de": "Änderungsbeobachter ein- und ausschalten"},
     {"id": "platform.health.read", "area": "administration", "label": "View system health", "de": "Systemzustand ansehen"},

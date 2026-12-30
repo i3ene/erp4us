@@ -1146,6 +1146,10 @@ pub(crate) struct JobView {
     pub(crate) ready: Option<String>,
     /// It is ready on the delivery date or later.
     pub(crate) late: bool,
+    /// The working days it may still slip before it is too late. Known for what stands in the
+    /// queue and has a delivery date.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) spare_days: Option<u32>,
     /// The machine group where it waits so long for the orders in front that it is too late.
     #[serde(
         skip_serializing_if = "Option::is_none",
@@ -1439,6 +1443,7 @@ fn weigh(
             delivery_date: job.delivery_date,
             ready: placement.ready.map(|day| day.to_string()),
             late: placement.late,
+            spare_days: None,
             waits_at: None,
             full_week: false,
             steps_from: if !views.is_empty() {
@@ -1462,6 +1467,9 @@ fn weigh(
             job.waits_at = own.waits_at;
             job.late = due.is_some_and(|due| own.ready >= due);
             job.ready = Some(ready);
+        }
+        if job.kind == Kind::Order && !job.late {
+            job.spare_days = due.map(|due| schedule::working_days_between(own.ready, due));
         }
     }
     let capacity = |group: &Uuid, week: Date| {
