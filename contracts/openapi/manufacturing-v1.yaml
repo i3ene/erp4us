@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Not Another Business System — Manufacturing planning
-  version: 1.21.0
+  version: 1.22.0
   description: Gross planning against stored, revisioned manufacturing structures; BOM authoring with multi-level explosion and where-used navigation; BOM import from CAD or PDM systems as drafts; measured planning definitions and run release; and assembly orders that build a Sales order line from its released BOM. Manufacturing posts no stock itself; Inventory books assembly orders and measured runs.
 security:
   - AccessToken: []
@@ -1890,6 +1890,7 @@ components:
               delivery_date: { type: string, format: date }
               ready: { type: string, format: date, description: The day the last step ends, behind the orders that are due earlier. }
               late: { type: boolean, description: It is ready on the delivery date or later. }
+              spare_days: { type: integer, minimum: 0, description: 'The working days it may still slip before it is too late, behind the orders in front of it. Only for an order with saved steps and a delivery date that is not late.' }
               waits_at: { type: string, format: uuid, description: The machine group where it waits longest for the orders in front of it. }
               full_week: { type: boolean, description: 'Some of its work falls in a week over 100 percent, partly with orders whose steps nobody saved, so ready is the earliest day.' }
               steps_from: { type: string, enum: [calculation, person, missing, none], description: 'missing means there is something to assemble and nobody said how long it takes; none means nothing says that any steps are needed.' }

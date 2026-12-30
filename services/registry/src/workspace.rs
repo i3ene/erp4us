@@ -8,6 +8,7 @@ mod intent;
 mod knowledge;
 mod mcp;
 mod model;
+mod order_checks;
 mod owner;
 mod partner_file;
 mod partner_notes;
@@ -1326,6 +1327,7 @@ fn goal_routes(state: Arc<Workspace>) -> Router {
         )
         .route("/v1/admin/workspace-model-health", get(health))
         .merge(working_time::routes())
+        .merge(order_checks::routes())
         .layer(DefaultBodyLimit::max(2048))
         .merge(partner_notes::routes())
         .merge(

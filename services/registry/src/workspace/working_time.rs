@@ -28,12 +28,17 @@ use time::{Date, OffsetDateTime, format_description::well_known::Rfc3339};
 use uuid::Uuid;
 
 pub(super) const RECORD: &str = "registry.working-time.record";
-const READ_ALL: &str = "registry.working-time.read";
+pub(super) const READ_ALL: &str = "registry.working-time.read";
+const CORRECT_ALL: &str = "registry.working-time.correct";
 /// Work that ran longer was forgotten: its duration stays open until the person says it.
 const FORGOTTEN_MINUTES: i64 = 12 * 60;
 const MOST_MINUTES: i32 = 24 * 60;
 const MOST_DAYS: i64 = 366;
 const MOST_ENTRIES: i64 = 2000;
+/// All time on the open orders, to compare it with what was planned.
+const MOST_ON_ORDERS: i64 = 20_000;
+/// The first correction and the latest ones are kept.
+const MOST_CHANGES: usize = 20;
 const MAX_TEXT: usize = 200;
 const MOST_FAVOURITES: usize = 50;
 const UNAVAILABLE: StatusCode = StatusCode::SERVICE_UNAVAILABLE;
@@ -88,7 +93,7 @@ pub(super) struct Subject {
 /// A work step as it was called when the work was recorded.
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 pub(super) struct Step {
-    id: String,
+    pub(super) id: String,
     pub(super) title: String,
 }
 
@@ -121,25 +126,40 @@ pub(super) struct Running {
     pub(super) revision: i32,
 }
 
+/// An entry as it was before a correction, and who corrected it when.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+struct Change {
+    at: String,
+    by: String,
+    by_name: Option<String>,
+    subject: Subject,
+    day: String,
+    minutes: Option<i32>,
+    note: Option<String>,
+}
+
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
 pub(super) struct Entry {
     #[serde(rename = "_id")]
     pub(super) id: String,
     tenant: String,
     organization: String,
-    person: String,
-    person_name: Option<String>,
+    pub(super) person: String,
+    pub(super) person_name: Option<String>,
     pub(super) subject: Subject,
     pub(super) day: String,
     /// `None`: it ran longer than a working day and nobody said for how long yet.
     pub(super) minutes: Option<i32>,
     /// From when to when it ran; gone once the person states the duration.
-    started_at: Option<String>,
+    pub(super) started_at: Option<String>,
     ended_at: Option<String>,
-    note: Option<String>,
+    pub(super) note: Option<String>,
     recorded_at: String,
     #[serde(default)]
     pub(super) revision: i32,
+    /// What it said before, the oldest first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    changes: Vec<Change>,
 }
 
 fn parsed(at: &str) -> Option<OffsetDateTime> {
@@ -186,6 +206,7 @@ impl Running {
             note: self.note,
             recorded_at: stamp(end)?,
             revision: self.revision + 1,
+            changes: Vec::new(),
         }))
     }
 
@@ -199,12 +220,40 @@ impl Running {
 }
 
 impl Entry {
+    /// Keeps what it says now, before `caller` corrects it.
+    fn keep(&mut self, caller: &Caller) -> Result<(), StatusCode> {
+        if self.changes.len() >= MOST_CHANGES {
+            self.changes.remove(1);
+        }
+        self.changes.push(Change {
+            at: stamp(caller.now)?,
+            by: caller.scope.actor.to_string(),
+            by_name: caller.name.clone(),
+            subject: self.subject.clone(),
+            day: self.day.clone(),
+            minutes: self.minutes,
+            note: self.note.clone(),
+        });
+        Ok(())
+    }
+
     fn view(&self, named: bool) -> Value {
         let mut view = json!({
             "id": self.id, "subject": self.subject, "day": self.day, "minutes": self.minutes,
             "started_at": self.started_at, "ended_at": self.ended_at, "note": self.note,
             "revision": self.revision,
         });
+        if !self.changes.is_empty() {
+            view["changes"] = (self.changes.iter())
+                .map(|was| {
+                    json!({
+                        "at": was.at, "by": {"id": was.by, "name": was.by_name},
+                        "subject": was.subject, "day": was.day, "minutes": was.minutes,
+                        "note": was.note,
+                    })
+                })
+                .collect();
+        }
         if named {
             view["person"] = json!({"id": self.person, "name": self.person_name});
         }
@@ -439,6 +488,26 @@ impl Store {
         filter.insert("tenant", scope.tenant.to_string());
         filter.insert("organization", scope.organization.to_string());
         self.find(filter).await
+    }
+
+    /// The time on these Sales orders, with that on their assembly orders; `None` when it is too
+    /// much to compare.
+    pub(super) async fn on_orders(
+        &self,
+        scope: Scope,
+        orders: &[&str],
+    ) -> Result<Option<Vec<Entry>>, StatusCode> {
+        let orders = doc! {"$in": orders};
+        let filter = doc! {
+            "tenant": scope.tenant.to_string(),
+            "organization": scope.organization.to_string(),
+            "$or": [{"subject.id": orders.clone()}, {"subject.order.id": orders}],
+        };
+        let found = bounded(self.entries.find(filter).limit(MOST_ON_ORDERS + 1))
+            .await
+            .map_err(unavailable)?;
+        let entries: Vec<Entry> = bounded(found.try_collect()).await.map_err(unavailable)?;
+        Ok((entries.len() <= MOST_ON_ORDERS as usize).then_some(entries))
     }
 
     /// The person's own entries of the last days, the newest first.
@@ -981,6 +1050,7 @@ async fn add(
         note: said(add.note)?,
         recorded_at: stamp(caller.now)?,
         revision: 0,
+        changes: Vec::new(),
     };
     within_a_day(&caller, &entry).await?;
     caller.store.add(&entry).await?;
@@ -989,7 +1059,12 @@ async fn add(
 
 /// A day has 24 hours, however many entries it has.
 async fn within_a_day(caller: &Caller, entry: &Entry) -> Reply<()> {
-    let day = caller.store.own(caller.scope, &entry.day, &entry.day);
+    let person = Uuid::try_parse(&entry.person).map_err(|_| UNAVAILABLE)?;
+    let scope = Scope {
+        actor: person,
+        ..caller.scope
+    };
+    let day = caller.store.own(scope, &entry.day, &entry.day);
     let others = day.await?.into_iter().filter(|known| known.id != entry.id);
     let minutes = others.chain([entry.clone()]).filter_map(|one| one.minutes);
     if minutes.map(i64::from).sum::<i64>() <= i64::from(MOST_MINUTES) {
@@ -1073,7 +1148,8 @@ fn unchanged(filter: &mut Document, revision: i32) {
 }
 
 /// `POST /v1/workspace/working-time/{id}/correct`: the person's own entry, also the one running
-/// now: its minutes then say how long it has been going on so far.
+/// now: its minutes then say how long it has been going on so far. Whoever may correct others
+/// does so with their finished entries. An entry keeps what it said before.
 async fn correct(
     State(workspace): State<Arc<Workspace>>,
     Path(id): Path<Uuid>,
@@ -1146,6 +1222,9 @@ async fn correct(
     }
     let mut own = person(caller.scope);
     own.insert("_id", id);
+    if (workspace.auth.authorize(&headers, CORRECT_ALL)).is_ok() {
+        own.remove("person");
+    }
     let Some(mut entry) = bounded(store.entries.find_one(own.clone()))
         .await
         .map_err(unavailable)?
@@ -1156,7 +1235,9 @@ async fn correct(
         return Err(CHANGED);
     }
     unchanged(&mut own, entry.revision);
-    if change.minutes == Some(0) {
+    // Somebody else's entry stays with no minutes, so that the person sees what became of it.
+    let mine = entry.person == caller.scope.actor.to_string();
+    if change.minutes == Some(0) && mine {
         let removed = bounded(store.entries.delete_one(own))
             .await
             .map_err(unavailable)?;
@@ -1166,6 +1247,7 @@ async fn correct(
         return left(&caller, None).await;
     }
     let before = (entry.day.clone(), entry.minutes);
+    entry.keep(&caller)?;
     entry.revision += 1;
     if let Some(minutes) = change.minutes {
         entry.minutes = Some(minutes);
@@ -1189,12 +1271,20 @@ async fn correct(
     left(&caller, Some(&entry)).await
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Shown {
+    #[serde(default)]
+    entries: bool,
+}
+
 /// `GET /v1/workspace/working-time/records/{kind}/{id}`: the hours of a record. An order also
 /// has those of its assembly orders. Who may read the record sees the sum; names need the
-/// right to see everybody's working time.
+/// right to see everybody's working time, and so do the single entries.
 async fn on_record(
     State(workspace): State<Arc<Workspace>>,
     Path((kind, id)): Path<(SubjectKind, Uuid)>,
+    Query(shown): Query<Shown>,
     headers: HeaderMap,
 ) -> Reply {
     let caller = caller(&workspace, &headers).await?;
@@ -1202,6 +1292,9 @@ async fn on_record(
     authorized(kind.read()).map_err(crate::denial_status)?;
     if kind == SubjectKind::Other {
         return Err(StatusCode::NOT_FOUND.into());
+    }
+    if shown.entries {
+        authorized(READ_ALL).map_err(crate::denial_status)?;
     }
     let id = id.to_string();
     let entries = caller.store.on_record(caller.scope, &id).await?;
@@ -1235,6 +1328,9 @@ async fn on_record(
             .into_iter()
             .map(|(id, (name, minutes))| json!({"id": id, "name": name, "minutes": minutes}))
             .collect();
+    }
+    if shown.entries {
+        view["entries"] = entries.iter().map(|entry| entry.view(true)).collect();
     }
     Ok(Json(view))
 }

@@ -124,6 +124,17 @@ pub(crate) fn next_working_day(day: Date) -> Date {
     working_days(day, 1)
 }
 
+/// The working days between two days, neither of them counted.
+pub(crate) fn working_days_between(from: Date, to: Date) -> u32 {
+    let mut count = 0;
+    let mut day = next_working_day(from);
+    while day < to {
+        count += 1;
+        day = next_working_day(day);
+    }
+    count
+}
+
 /// The working day `count` working days after (or, below zero, before) a day.
 fn working_days(mut day: Date, count: i64) -> Date {
     let step = Duration::days(count.signum());
@@ -437,6 +448,14 @@ mod tests {
         assert_eq!(lathe.between(day(6), day(12)), 5 * 500);
         lathe.exceptions.push((day(9), day(9), 600));
         assert_eq!(lathe.between(day(6), day(12)), 5 * 500 + 600);
+    }
+
+    #[test]
+    fn the_days_to_spare_leave_out_the_weekend() {
+        let friday = day(8);
+        assert_eq!(working_days_between(friday, day(11)), 0);
+        assert_eq!(working_days_between(friday, day(13)), 2);
+        assert_eq!(working_days_between(friday, friday), 0);
     }
 
     #[test]
