@@ -154,6 +154,14 @@ impl Store {
                     .build(),
             )
             .await?;
+        // The relay looks for the next waiting event once per event.
+        outbox
+            .create_index(
+                IndexModel::builder()
+                    .keys(doc! { "publishedAt": 1, "deliveryRejectedAt": 1, "timestamp": 1, "_id": 1 })
+                    .build(),
+            )
+            .await?;
         articles
             .create_index(
                 IndexModel::builder()
