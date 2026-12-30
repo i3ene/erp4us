@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Not Another Business System — Sales
-  version: 4.33.0
+  version: 4.34.0
   description: Scoped quotations and orders with up to 50 lines in exact values (whole EA quantities for goods and hours (H, two decimals) or whole flat rates (LS) for Master Data services, EUR unit prices per a whole number of EA (the price basis, e.g. per 100 EA), H or LS, line and document discounts, EUR line nets, subtotal and total). An accepted quotation converts into an order with all its lines. Malformed values are rejected with 400; a well-formed quantity outside 1–1000000 EA is rejected with 422. A line can carry a text in a small Markdown subset (FormattedText); it is copied from quotation to order to invoice and printed under the article name. Pages of quotations and orders leave the texts out; read the record for them. Orders can be changed or cancelled until something ships; Inventory's shipments show on the order as shipped and open quantities with a printable delivery note; each confirmation, change and cancellation of a confirmed order publishes an order event with every goods line; service lines are never reserved or shipped; they are marked done in Sales and can then be invoiced. Confirmation commits the commercial snapshot and a pending order event, not an inventory reservation. Refusals (409, 422) of quotation, order, invoice and payment commands are application/problem+json whose type is https://notbs.org/problems/ followed by a stable code (for example sales-quotation-expired) and whose detail says in English what to change.
 security:
   - AccessToken: []
@@ -2262,6 +2262,10 @@ paths:
           description: The order one of whose shipments has this delivery note.
           schema: { type: string, pattern: '^DN-[0-9]{8,19}$' }
         - in: query
+          name: for_instance_id
+          description: Orders for this delivered product.
+          schema: { $ref: '#/components/schemas/DirectoryUuid' }
+        - in: query
           name: tag
           schema: { $ref: '../schemas/record-tags-v1.json#/$defs/TagFilter' }
         - in: query
@@ -2325,6 +2329,10 @@ paths:
           name: delivery_note_number
           description: The order one of whose shipments has this delivery note.
           schema: { type: string, pattern: '^DN-[0-9]{8,19}$' }
+        - in: query
+          name: for_instance_id
+          description: Orders for this delivered product.
+          schema: { $ref: '#/components/schemas/DirectoryUuid' }
         - in: query
           name: tag
           schema: { $ref: '../schemas/record-tags-v1.json#/$defs/TagFilter' }
@@ -3993,6 +4001,12 @@ components:
           description: A customer and at least one line; the delivery date must not lie in the past.
           $ref: '#/components/schemas/QuotationOfferInput'
           required: [customer_id]
+        for_instance_id:
+          $ref: '#/components/schemas/ForInstance'
+    ForInstance:
+      description: The delivered product the order is for, such as its spare parts or the work on it. Its ID in Inventory; Sales does not check it.
+      type: string
+      format: uuid
     CreateDraft:
       type: object
       additionalProperties: false
@@ -4083,6 +4097,7 @@ components:
         internal: { type: boolean, description: 'An order of the company for itself, see createInternalOrder. It is never billed. Absent means false.' }
         delivery_date: { $ref: '#/components/schemas/DeliveryDate' }
         customer_reference: { $ref: '#/components/schemas/CustomerReference' }
+        for_instance_id: { $ref: '#/components/schemas/ForInstance' }
         source_quotation: { $ref: '#/components/schemas/QuotationSource' }
         fulfillment: { $ref: '#/components/schemas/Fulfillment' }
         billed_shipment_ids:

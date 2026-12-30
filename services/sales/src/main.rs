@@ -121,7 +121,7 @@ async fn create(
     let created_at = OffsetDateTime::now_utc()
         .format(&Rfc3339)
         .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
-    let draft = Draft::new(input.id(), &offer, created_at);
+    let draft = Draft::new(input.id(), &offer, created_at).for_instance(input.for_instance_id());
     let order = SavedOrder::new(scope, input, draft);
     match app.orders.insert(&order).await.map_err(storage)? {
         Insert::Created => Ok((StatusCode::CREATED, Json(order.draft_view()))),
