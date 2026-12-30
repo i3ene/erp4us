@@ -237,9 +237,17 @@ impl Query {
     }
 }
 
+/// Finds keys saved before umlauts were spelled out; they are written anew at the start.
+pub(crate) const UMLAUT_KEYS: &str = "^t:.*[äöü]";
+
 pub(crate) fn normalize_name(value: &str) -> String {
     // Lowercase before splitting so German and English use the same path.
-    value.to_lowercase().replace('ß', "ss").nfc().collect()
+    let name: String = value.to_lowercase().nfc().collect();
+    // "Gehaeuse" and "Mueller" come from keyboards and systems without umlauts.
+    name.replace('ä', "ae")
+        .replace('ö', "oe")
+        .replace('ü', "ue")
+        .replace('ß', "ss")
 }
 
 pub(crate) fn tokenize(value: &str) -> Vec<String> {
@@ -399,7 +407,13 @@ mod tests {
     #[test]
     fn query_keys_cover_german_case_normalization_and_sku_prefixes() {
         let keys = index_keys("NM-4812", "Großes Gehäuse");
-        for query in ["GROSSES GEHÄUSE", "nm-48", "GEHA\u{0308}U"] {
+        for query in [
+            "GROSSES GEHÄUSE",
+            "nm-48",
+            "GEHA\u{0308}U",
+            "grosses Gehaeuse",
+            "gehause",
+        ] {
             let (query, _) = Query::from_request(Request {
                 query: query.to_owned(),
                 limit: 10,

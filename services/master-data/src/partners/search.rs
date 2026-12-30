@@ -1,6 +1,6 @@
 use super::{Role, collection, text, valid_code};
 use crate::{
-    article_search::{normalize_name, tokenize},
+    article_search::{UMLAUT_KEYS, normalize_name, tokenize},
     domain::Scope,
     http::{problem, unavailable},
     store::Store,
@@ -13,7 +13,7 @@ use axum::{
 };
 use mongodb::{
     Database, IndexModel,
-    bson::{Bson, doc},
+    bson::{Bson, Regex, doc},
     options::{Collation, Hint, IndexOptions},
 };
 use serde::{Deserialize, Serialize};
@@ -115,10 +115,15 @@ pub(super) async fn prepare(database: &Database) -> mongodb::error::Result<()> {
         )
         .await?;
     // Populate derived keys for existing v1 records before accepting traffic.
-    // Older v1 records can lack keys; newer writes maintain them with the name.
+    // Older v1 records can lack keys or hold umlauts; newer writes maintain them with the name.
+    let umlauts = Regex {
+        pattern: UMLAUT_KEYS.to_owned(),
+        options: String::new(),
+    };
+    let older = doc! { "$in": [Bson::Null, umlauts] };
     loop {
         let mut cursor = partners
-            .find(doc! { KEY_FIELD: Bson::Null })
+            .find(doc! { KEY_FIELD: older.clone() })
             .collation(binary_collation())
             .hint(Hint::Name(INDEX.to_owned()))
             .max_time(MAX_TIME)
@@ -135,7 +140,7 @@ pub(super) async fn prepare(database: &Database) -> mongodb::error::Result<()> {
                         "_id": partner.id.to_string(),
                         "tenant_id": partner.tenant_id.to_string(),
                         "organization_id": partner.organization_id.to_string(),
-                        KEY_FIELD: Bson::Null,
+                        KEY_FIELD: older.clone(),
                     },
                     doc! { "$set": { KEY_FIELD: index_keys(&partner.details.code, &partner.details.name) } },
                 )

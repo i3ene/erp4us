@@ -966,6 +966,7 @@ paths:
         Multi-token matches require every term in the same Article field.
         The text attribute values of the Article's current classification (an ISBN, an author,
         a brand) are searched like a second name, so a book is found by its ISBN or author.
+        Umlauts and their spelling with "e" are the same (`Gehaeuse` finds `Gehäuse`), as are ß and ss.
         No pagination, total, model, or search across other record types or scopes.
         An empty non-truncated result means no match; a truncated result may be incomplete.
         The query is carried in the body and responses are not cacheable.
@@ -2491,7 +2492,7 @@ paths:
         stored partner records, including records with both roles; without one both are searched.
         Case-insensitive whole business code matches rank first, followed by normalized
         whole name, code prefix, and name token/prefix matches. Name matching uses Unicode
-        lowercase, ß as ss and NFC; name tokens are alphanumeric runs. All query tokens
+        lowercase, ä, ö, ü as ae, oe, ue, ß as ss and NFC; name tokens are alphanumeric runs. All query tokens
         must match for the name token/prefix rank. Partial prefixes require at least two
         characters. A query of digits alone also finds codes ending in a hyphen and those
         digits ("10001" finds K-10001), and a whole mail address finds partners whose
