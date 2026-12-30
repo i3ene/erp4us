@@ -961,6 +961,7 @@ paths:
         whole-field matches, token matches, token prefixes (two or more characters),
         text inside a token or SKU (three or more characters: `profil` finds `Strebenprofil`,
         `3042` finds `PRT-3042`) and one-edit matches (terms with a letter and 4–32 characters).
+        Spaces in the query are also read as the hyphens of a SKU (`prt 3042` finds `PRT-3042`).
         Results within a rank are ordered by ascending SKU.
         Multi-token matches require every term in the same Article field.
         The text attribute values of the Article's current classification (an ISBN, an author,

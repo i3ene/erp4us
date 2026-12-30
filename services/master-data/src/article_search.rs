@@ -82,7 +82,12 @@ impl Query {
         if !(1..=MAX_TERMS).contains(&terms.len()) {
             return None;
         }
-        let sku = text.to_ascii_uppercase();
+        // People read a hyphen in a number as a pause and type a space.
+        let sku = text
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join("-")
+            .to_ascii_uppercase();
         Some(Self {
             normalized_name: terms.join(" "),
             normalized_sku: validate_sku(&sku).is_ok().then(|| sku.to_ascii_lowercase()),
@@ -447,6 +452,8 @@ mod tests {
             ("alu profil", "A", "Aluminium-Strebenprofil", Rank::Inside),
             ("fuß", "A", "Stellfuß M16", Rank::Inside),
             ("3042", "PRT-3042", "Pump", Rank::Inside),
+            ("prt 3042", "PRT-3042", "Pump", Rank::ExactSku),
+            ("prt 30", "PRT-3042", "Pump", Rank::Prefix),
             ("m8 blot", "A", "Bolt M8", Rank::Fuzzy),
             ("profil blot", "A", "Strebenprofil Bolt", Rank::Fuzzy),
             ("motro", "A", "Motor", Rank::Fuzzy),
