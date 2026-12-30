@@ -491,8 +491,27 @@ fn order_key(tenant: Uuid, organization: Uuid, purchase_order_id: Uuid) -> Resul
     .map_err(Error::custom)
 }
 
-/// Indexes for receipts by order and for the relay.
+/// Indexes for receipts by order, for the relay and for reservations.
 pub(crate) async fn indexes(db: &Database) -> Result<()> {
+    preview::reservations(db)
+        .create_indexes([
+            // The lines of an order.
+            IndexModel::builder()
+                .keys(doc! {"_id.tenantId": 1, "_id.organizationId": 1, "_id.orderId": 1})
+                .build(),
+            // The lines waiting for one stock, see `waiting_filter`.
+            IndexModel::builder()
+                .keys(doc! {"stock": 1, "requested": 1})
+                .build(),
+            // The lines waiting for an article, whatever its warehouse or revision.
+            IndexModel::builder()
+                .keys(doc! {
+                    "stock.tenantId": 1, "stock.organizationId": 1, "stock.catalogSku": 1,
+                    "outstanding": 1,
+                })
+                .build(),
+        ])
+        .await?;
     orders(db)
         .create_indexes([
             IndexModel::builder()
