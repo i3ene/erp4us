@@ -143,7 +143,7 @@ def check_nats_metrics(credential):
     assert reachable["server"]["observer_connection"] == "connected"
     assert reachable["server"]["observer_successful_connections"] >= 1
     assert reachable["jetstream"]["account_storage"]["file_bytes"] > 0
-    assert reachable["jetstream"]["stream"]["metrics"]["max_bytes"] == original_config["max_bytes"]
+    assert original_config["max_bytes"] == -1 and reachable["jetstream"]["stream"]["metrics"]["max_bytes"] is None
     assert reachable["jetstream"]["consumers"][1]["metrics"] is None
 
     fixture_scope = str(uuid4())

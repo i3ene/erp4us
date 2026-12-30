@@ -8,17 +8,19 @@ persistent JetStream storage. NATS is not exposed to the host. Subjects and enve
 ## Streams
 
 `delivery-init` (`article-delivery init`) waits for JetStream, creates missing streams and the
-article receipt durable, and refuses to start if an existing one has a different subject, retention
-or ack policy.
+article receipt durable, takes over a changed size, and refuses to start if an existing one has a
+different subject, retention or ack policy.
 
 | Stream | Subjects | Max age | Max size |
 |---|---|---|---|
-| `NABS_BUSINESS_EVENTS_V1` | `v1.business.*.*.event.*.*.*` | 30 days | 32 MiB |
+| `NABS_BUSINESS_EVENTS_V1` | `v1.business.*.*.event.*.*.*` | 30 days | what the broker allows |
 | `NABS_BUSINESS_COMMANDS_V1` | `v1.business.*.*.command.*.*.*` | 7 days | 8 MiB |
 | `NABS_CONFIG_EVENTS_V1` | `v1.config.*.*.event.*.*.*` | 14 days | 8 MiB |
 | `NABS_DIAGNOSTICS_CRITICAL_V1` | `v1.diagnostics.*.*.event.*.critical.*` | 2 days | 4 MiB |
 
-All use limits retention (each application has its own durable) and discard-new.
+All use limits retention (each application has its own durable) and discard-new: a full stream takes
+nothing more, and the services keep their events until there is room. The broker allows 1 GB
+(`max_file_store`), about 600,000 business events.
 Heartbeats and queries are not stored.
 
 ## Common commands
