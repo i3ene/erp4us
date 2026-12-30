@@ -186,6 +186,19 @@ pub(crate) async fn ensure_indexes(database: &Database) -> mongodb::error::Resul
                 .build(),
         )
         .await?;
+    // Both above hold only part of the versions, so no search by article can use them.
+    records
+        .create_index(
+            IndexModel::builder()
+                .keys(doc! { "tenant_id": 1, "organization_id": 1, "article_id": 1 })
+                .options(
+                    IndexOptions::builder()
+                        .name("article_versions_article_v1".to_owned())
+                        .build(),
+                )
+                .build(),
+        )
+        .await?;
     Ok(())
 }
 
