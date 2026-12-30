@@ -1448,6 +1448,37 @@ async fn a_follow_up_may_rest_on_what_was_looked_up_a_moment_ago() {
 }
 
 #[tokio::test]
+async fn a_follow_up_keeps_what_the_conversation_backs() {
+    let text = || {
+        done(
+            "The one that matters is NM2-AUT-00002, a small motor. It costs 77,31 EUR at the moment.",
+        )
+    };
+    let model = scripted(vec![
+        tool("article_search", &json!({"query": "motor"})),
+        done("Article NM2-AUT-00002 is Motor 24V."),
+        text(),
+        text(),
+        text(),
+    ])
+    .await;
+    let owner = default_owner().await;
+    let gateway = Gateway::start(&Setup::new(), Some(&model), &owner).await;
+    let session = Uuid::from_u128(6).to_string();
+    let say = |text: &str| json!({"text": text, "mode": "assistant_v1", "allow_model": true, "session_id": session});
+    gateway.send(TENANT, &say(QUESTION)).await;
+    let (_, body) = gateway
+        .send(TENANT, &say("Which of them matters most?"))
+        .await;
+    let answer = body["answer"].as_str().unwrap_or_default();
+    assert!(
+        answer.starts_with("The one that matters is NM2-AUT-00002"),
+        "{body}"
+    );
+    assert!(!answer.contains("77"), "{body}");
+}
+
+#[tokio::test]
 async fn an_answer_that_is_too_long_is_asked_for_shorter() {
     let cut = |text: &str| {
         Reply::json(

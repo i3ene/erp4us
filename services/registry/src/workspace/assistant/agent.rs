@@ -404,7 +404,8 @@ impl<P: ModelProvider + Sync> Assistant<P> {
                     && let Some(objection) = if made_up(&wrong, turns) {
                         Some(NAMED_NOTHING.to_owned())
                     } else {
-                        objection(&answer, &wrong, steps.is_empty())
+                        let foreign = facts::foreign(&answer, request.question, steps);
+                        objection(&answer, &wrong, &foreign, steps.is_empty())
                     }
                 {
                     checked += 1;
@@ -412,6 +413,8 @@ impl<P: ModelProvider + Sync> Assistant<P> {
                     tell(&mut said, objection);
                     continue;
                 }
+                // A follow-up may rest on what was looked up a moment ago.
+                let looked_up = turns.iter().any(|turn| !turn.read.is_empty());
                 // One figure too many does not spoil the rest of the answer.
                 let kept = (!wrong.is_empty())
                     .then(|| figures::without(&answer, &wrong))
@@ -420,7 +423,7 @@ impl<P: ModelProvider + Sync> Assistant<P> {
                         figures::unsupported(kept, request.question, turns, None, steps).is_empty()
                     });
                 let (answer, wrong) = match kept {
-                    Some(kept) if !steps.is_empty() => {
+                    Some(kept) if !steps.is_empty() || looked_up => {
                         let note = match request.language {
                             Language::German => {
                                 "(Einen Teil habe ich weggelassen, weil ich ihn nicht belegen konnte.)"
@@ -453,8 +456,6 @@ impl<P: ModelProvider + Sync> Assistant<P> {
                 if steps.is_empty() && (!wrong.is_empty() || states) {
                     return Err(Stop::Clarify(ModelInvalid));
                 }
-                // A follow-up may rest on what was looked up a moment ago.
-                let looked_up = turns.iter().any(|turn| !turn.read.is_empty());
                 let mut answer =
                     finish(answer, &wrong, looked_up, desk.run, tables, usage, &request);
                 answer.read = Read::keep(read);
@@ -699,13 +700,30 @@ fn asked(question: &str, previous: Option<&Table>) -> String {
 }
 
 /// What is wrong with an answer, said once so that the model can put it right.
-fn objection(answer: &str, wrong: &[String], nothing_read: bool) -> Option<String> {
+fn objection(
+    answer: &str,
+    wrong: &[String],
+    foreign: &[(String, String)],
+    nothing_read: bool,
+) -> Option<String> {
     if !wrong.is_empty() {
         return Some(format!(
             "These figures are in no result: {}. Look them up, calculate them with the tool, or \
              leave them out and say what is not known. Then give the whole answer again, without \
              mentioning this.",
             wrong.join(", ")
+        ));
+    }
+    if !foreign.is_empty() {
+        let whose: Vec<String> = foreign
+            .iter()
+            .map(|(number, partner)| format!("{number} belongs to {partner}"))
+            .collect();
+        return Some(format!(
+            "Your answer reads as if these were somebody else's, but by the results {}. Leave out \
+             what does not belong to the question, or say whose it is. Then give the whole answer \
+             again, without mentioning this.",
+            whose.join(", ")
         ));
     }
     (nothing_read && !answer.trim_end().ends_with('?')).then(|| {
@@ -730,6 +748,7 @@ fn finish(
         || !steps.is_empty()
         || !request.question.contains('?')
         || answer.trim_end().ends_with('?');
+    let answer = figures::right_weekdays(&answer);
     let mut answer: String = figures::named_right(&answer, request.question, &steps)
         .chars()
         .filter(|c| !c.is_control() || *c == '\n')
