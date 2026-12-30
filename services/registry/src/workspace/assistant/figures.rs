@@ -5,7 +5,7 @@
 use std::collections::HashSet;
 
 use serde_json::Value;
-use time::{Date, Month};
+use time::{Date, Month, Weekday};
 
 use super::{Step, conversation::Turn};
 
@@ -211,6 +211,48 @@ pub(super) fn named_right(answer: &str, question: &str, steps: &[Step]) -> Strin
         }
     }
     answer
+}
+
+/// The answer with the weekday that belongs to a date: "Sonntag, 04.01.2027" becomes
+/// "Montag, 04.01.2027". The date was read, the weekday beside it is only guessed.
+pub(super) fn right_weekdays(answer: &str) -> String {
+    const NAMES: [(&str, &str, Weekday); 7] = [
+        ("Montag", "Monday", Weekday::Monday),
+        ("Dienstag", "Tuesday", Weekday::Tuesday),
+        ("Mittwoch", "Wednesday", Weekday::Wednesday),
+        ("Donnerstag", "Thursday", Weekday::Thursday),
+        ("Freitag", "Friday", Weekday::Friday),
+        ("Samstag", "Saturday", Weekday::Saturday),
+        ("Sonntag", "Sunday", Weekday::Sunday),
+    ];
+    let mut right = String::with_capacity(answer.len());
+    let mut rest = answer;
+    while let Some((at, said, german)) = NAMES
+        .iter()
+        .flat_map(|(german, english, _)| [(*german, true), (*english, false)])
+        .filter_map(|(name, german)| rest.find(name).map(|at| (at, name, german)))
+        .min_by_key(|(at, ..)| *at)
+    {
+        let after = &rest[at + said.len()..];
+        // "Montag, den 04.01.2027", "Montag (04.01.2027)"
+        let named = after.trim_start_matches([' ', ',', '(']);
+        let named = named.strip_prefix("den ").unwrap_or(named);
+        let end = named
+            .find(|c: char| !c.is_ascii_digit() && !matches!(c, '.' | '-'))
+            .unwrap_or(named.len());
+        let day = match date(named[..end].trim_end_matches(['.', '-'])) {
+            Some(Figure::Date(day)) => Some(day.weekday()),
+            _ => None,
+        };
+        let name = NAMES
+            .iter()
+            .find(|(.., weekday)| Some(*weekday) == day)
+            .map_or(said, |(own, english, _)| if german { own } else { english });
+        right.push_str(&rest[..at]);
+        right.push_str(name);
+        rest = after;
+    }
+    right + rest
 }
 
 /// The answer without the sentences that hold one of these words. `None` when its first
@@ -728,6 +770,24 @@ mod tests {
             ("Womenta Metallbearbeitung KG gibt es nicht.", "Womenta?"),
         ] {
             assert_eq!(named_right(answer, question, &steps), answer);
+        }
+    }
+
+    #[test]
+    fn a_date_has_its_own_weekday() {
+        for (said, right) in [
+            (
+                "Frühestens (Sonntag 04.01.2027), sonst Dienstag, den 05.01.2027.",
+                "Frühestens (Montag 04.01.2027), sonst Dienstag, den 05.01.2027.",
+            ),
+            ("On Sunday, 2027-01-04.", "On Monday, 2027-01-04."),
+            // Without a whole date nothing is known better.
+            (
+                "Am Freitag um 10, am 04.01. Montag.",
+                "Am Freitag um 10, am 04.01. Montag.",
+            ),
+        ] {
+            assert_eq!(super::right_weekdays(said), right);
         }
     }
 

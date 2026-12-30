@@ -47,6 +47,64 @@ pub(super) fn misread(question: &str) -> Option<String> {
     })
 }
 
+/// The records an answer names while it only speaks of somebody else: "Zarwenko has two orders:
+/// SO-9 and SO-19", when the data say that SO-19 is Melquarn's. Each with whose it is.
+pub(super) fn foreign(answer: &str, question: &str, steps: &[Step]) -> Vec<(String, String)> {
+    /// Record numbers and the partner beside them, with the side the partner is on.
+    fn collect(value: &Value, found: &mut Vec<(String, &'static str, String)>) {
+        match value {
+            Value::Array(list) => list.iter().for_each(|item| collect(item, found)),
+            Value::Object(map) => {
+                for side in ["customer", "supplier"] {
+                    // A code such as K-10001 stands beside the name in a list.
+                    let Some(partner) = map
+                        .iter()
+                        .filter(|(key, _)| key.starts_with(side))
+                        .filter_map(|(_, value)| text(&value["name"]).or_else(|| text(value)))
+                        .find(|name| !name.contains(|c: char| c.is_ascii_digit()))
+                    else {
+                        continue;
+                    };
+                    for number in map.values().filter_map(text) {
+                        if let [(word, _)] = named(number)[..]
+                            && word == number
+                        {
+                            found.push((number.to_owned(), side, partner.to_owned()));
+                        }
+                    }
+                }
+                map.values().for_each(|item| collect(item, found));
+            }
+            _ => {}
+        }
+    }
+    let mut read = Vec::new();
+    steps.iter().for_each(|step| collect(&step.data, &mut read));
+    // People say "Zarwenko", not the whole name.
+    let says = |said: &str, partner: &str| {
+        let first = partner.split(' ').next().unwrap_or(partner);
+        said.contains(if first.chars().count() < 5 {
+            partner
+        } else {
+            first
+        })
+    };
+    let mut found: Vec<(String, String)> = Vec::new();
+    for (word, _) in named(answer) {
+        let mut own = read.iter().filter(|(number, ..)| number == word);
+        let Some((_, side, partner)) = own.next() else {
+            continue;
+        };
+        let another = read.iter().any(|(_, other_side, other)| {
+            other_side == side && other != partner && (says(answer, other) || says(question, other))
+        });
+        if another && !says(answer, partner) {
+            found.push((word.to_owned(), partner.clone()));
+        }
+    }
+    found
+}
+
 /// The purchase or Sales orders of a step with their numbers, as the owners return them.
 fn records(step: &Step) -> impl Iterator<Item = (&str, &Value)> {
     step.data["items"]
@@ -223,6 +281,32 @@ mod tests {
             data["items"][1]["confirmation"]["delivery_date"],
             "2027-01-24"
         );
+    }
+
+    #[test]
+    fn a_record_of_somebody_else_is_noticed() {
+        let mut orders = step(json!({}));
+        orders.data = json!({"rows": [
+            {"order": "SO-00000009", "customer": "K-10001", "customer_2": "Zarwenko Drucktechnik GmbH", "order_2": "SQ-00000016"},
+            {"order": "SO-00000019", "customer": "K-10004", "customer_2": "Melquarn Holzbearbeitung GmbH"},
+        ]});
+        let steps = [orders];
+        let check = |answer: &str| super::foreign(answer, "Was hat Zarwenko bestellt?", &steps);
+        assert_eq!(
+            check("Zarwenko hat zwei Aufträge: SO-00000009 und SO-00000019."),
+            [(
+                "SO-00000019".to_owned(),
+                "Melquarn Holzbearbeitung GmbH".to_owned()
+            )]
+        );
+        // The question named the customer, the answer nobody.
+        assert_eq!(check("SO-00000009 und SO-00000019.").len(), 1);
+        for right in [
+            "Zarwenko: SO-00000009 aus SQ-00000016. SO-00000019 gehört Melquarn.",
+            "Zarwenko hat SO-00000009.",
+        ] {
+            assert!(check(right).is_empty(), "{right}");
+        }
     }
 
     #[test]
