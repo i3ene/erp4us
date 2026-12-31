@@ -9,6 +9,7 @@ mod assembled;
 mod machines;
 mod relief;
 mod schedule;
+mod shifts;
 mod standstill;
 mod trial;
 
@@ -39,6 +40,7 @@ use nabs_owner_http::{
 use nabs_values::Decimal;
 use schedule::{Capacity, Placed, Queued, Step as Planned, Waiting, Work, monday, place};
 use serde::{Deserialize, Deserializer, Serialize, de::Error as _};
+use shifts::Shift;
 use standstill::Standstill;
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap, HashSet},
@@ -137,7 +139,7 @@ impl Company {
 
 /// Machines or workplaces that can stand in for each other.
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
-#[serde(deny_unknown_fields)]
+#[serde(try_from = "GroupInput")]
 struct Group {
     #[serde(with = "uuid::serde::hyphenated")]
     id: Uuid,
@@ -146,9 +148,11 @@ struct Group {
     /// The machines by name, for a company whose machines report themselves.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     units: Vec<machines::Unit>,
-    /// Usable hours of one machine from Monday to Sunday.
-    #[serde(deserialize_with = "week")]
+    /// Usable hours of one machine from Monday to Sunday; with shifts they follow from them.
     hours: [Decimal; 7],
+    /// The shifts it works in, from Monday to Sunday.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    shifts: Option<shifts::Week>,
     /// The services of the calculation whose hours belong here.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     services: Vec<String>,
@@ -157,21 +161,95 @@ struct Group {
     exceptions: Vec<Exception>,
 }
 
-#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
+/// A machine group as it is written: with its hours or its shifts. The shifts count.
+#[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct GroupInput {
+    id: Uuid,
+    name: String,
+    machines: u32,
+    #[serde(default)]
+    units: Vec<machines::Unit>,
+    #[serde(default, deserialize_with = "some_week")]
+    hours: Option<[Decimal; 7]>,
+    #[serde(default)]
+    shifts: Option<shifts::Week>,
+    #[serde(default)]
+    services: Vec<String>,
+    #[serde(default)]
+    exceptions: Vec<Exception>,
+}
+
+impl TryFrom<GroupInput> for Group {
+    type Error = &'static str;
+
+    fn try_from(own: GroupInput) -> Result<Self, Self::Error> {
+        if own.hours.is_none() && own.shifts.is_none() {
+            return Err("a machine group needs hours or shifts");
+        }
+        Ok(Self {
+            id: own.id,
+            name: own.name,
+            machines: own.machines,
+            units: own.units,
+            hours: own.hours.unwrap_or([Decimal::ZERO; 7]),
+            shifts: own.shifts,
+            services: own.services,
+            exceptions: own.exceptions,
+        })
+    }
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(try_from = "ExceptionInput")]
 struct Exception {
     from: String,
     /// The last day it counts.
     through: String,
-    /// Of one machine per day.
-    #[serde(deserialize_with = "number")]
+    /// Of one machine per day; with shifts they follow from them.
     hours: Decimal,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// The shifts on each of these days.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    shifts: Option<Vec<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     reason: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ExceptionInput {
+    from: String,
+    through: String,
+    #[serde(default, deserialize_with = "some_number")]
+    hours: Option<Decimal>,
+    #[serde(default)]
+    shifts: Option<Vec<String>>,
+    #[serde(default)]
+    reason: Option<String>,
+}
+
+impl TryFrom<ExceptionInput> for Exception {
+    type Error = &'static str;
+
+    fn try_from(own: ExceptionInput) -> Result<Self, Self::Error> {
+        if own.hours.is_none() && own.shifts.is_none() {
+            return Err("other hours need hours or shifts");
+        }
+        Ok(Self {
+            from: own.from,
+            through: own.through,
+            hours: own.hours.unwrap_or(Decimal::ZERO),
+            shifts: own.shifts,
+            reason: own.reason,
+        })
+    }
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
 struct Plant {
+    /// When people work, by name.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    shifts: Vec<Shift>,
     #[serde(default)]
     groups: Vec<Group>,
     /// Working days between two steps: moving, waiting, checking.
@@ -181,6 +259,7 @@ struct Plant {
 impl Default for Plant {
     fn default() -> Self {
         Self {
+            shifts: Vec::new(),
             groups: Vec::new(),
             gap_days: 2,
         }
@@ -213,6 +292,8 @@ struct PlantView {
 #[serde(deny_unknown_fields)]
 struct PutGroups {
     expected_revision: u32,
+    #[serde(default)]
+    shifts: Vec<Shift>,
     groups: Vec<Group>,
     gap_days: u32,
 }
@@ -233,10 +314,10 @@ fn some_number<'de, D: Deserializer<'de>>(input: D) -> Result<Option<Decimal>, D
     number(input).map(Some)
 }
 
-fn week<'de, D: Deserializer<'de>>(input: D) -> Result<[Decimal; 7], D::Error> {
+fn some_week<'de, D: Deserializer<'de>>(input: D) -> Result<Option<[Decimal; 7]>, D::Error> {
     #[derive(Deserialize)]
     struct Number(#[serde(deserialize_with = "number")] Decimal);
-    <[Number; 7]>::deserialize(input).map(|days| days.map(|Number(hours)| hours))
+    <[Number; 7]>::deserialize(input).map(|days| Some(days.map(|Number(hours)| hours)))
 }
 
 fn date(text: &str) -> Option<Date> {
@@ -310,6 +391,7 @@ impl Group {
 
     fn capacity(
         &self,
+        shifts: &[Shift],
         standing: &[Standstill],
         seen: &machines::Seen,
         today: Date,
@@ -332,7 +414,7 @@ impl Group {
             standing: (standing.iter())
                 .filter_map(|own| own.span(today))
                 .collect(),
-            stopped: seen.stopped(self),
+            stopped: seen.stopped(self, shifts, today),
         })
     }
 }
@@ -427,14 +509,17 @@ async fn save_groups(State(app): State<App>, request: Request) -> Reply<Json<Pla
     if let Some(problem) = put.problem() {
         return Err(invalid(problem));
     }
+    let mut plant = Plant {
+        shifts: put.shifts,
+        groups: put.groups,
+        gap_days: put.gap_days,
+    };
+    plant.settle().map_err(invalid)?;
     structure::within(async {
         let saved = SavedGroups {
             key: Company::new(scope),
             revision: put.expected_revision + 1,
-            plant: Plant {
-                groups: put.groups,
-                gap_days: put.gap_days,
-            },
+            plant,
             updated_at: now()?,
             updated_by: scope.actor.to_string(),
         };
@@ -1118,6 +1203,9 @@ pub(crate) enum Origin {
 pub(crate) struct Workload {
     pub(crate) today: String,
     pub(crate) weeks: Vec<Week>,
+    /// The shifts of the company.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    shifts: Vec<Shift>,
     pub(crate) groups: Vec<GroupLoad>,
     pub(crate) jobs: Vec<JobView>,
     /// There are more open orders or quotations than were counted.
@@ -1140,6 +1228,12 @@ pub(crate) struct GroupLoad {
     pub(crate) id: Uuid,
     pub(crate) name: String,
     pub(crate) machines: u32,
+    /// The shifts it works in, from Monday to Sunday.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    shifts: Option<shifts::Week>,
+    /// The same in words.
+    #[serde(skip)]
+    pub(crate) works: Option<String>,
     /// Machines that stand still now; their hours are missing.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     standstills: Vec<Standstill>,
@@ -1337,7 +1431,7 @@ async fn read_with(
     structure::within(async {
         let plant = (saved_groups(app, scope).await?).map_or_else(Plant::default, |own| own.plant);
         let trial = !changes.starts.is_empty() || !changes.hours.is_empty();
-        let plant = changes.plant(plant);
+        let plant = changes.plant(plant)?;
         let sold = sold(&bearer, scope, asked.quotation).await?;
         let ids: Vec<String> = sold.orders.iter().map(|job| job.id.to_string()).collect();
         let company = Company::new(scope);
@@ -1364,7 +1458,7 @@ async fn read_with(
             seen: machines::read(app, scope, &ids).await?,
             ..Facts::default()
         };
-        facts.seen.stood = machines::stood(app, scope, since.unwrap_or(today), today).await?;
+        facts.seen.stood = machines::stood(app, scope, since.unwrap_or(today)).await?;
         for own in assembly::built(app, scope, &ids).await? {
             facts
                 .built
@@ -1427,7 +1521,10 @@ fn weigh(
         .map(|group| {
             let standing = facts.standstills.get(&group.id.to_string());
             let standing = standing.map_or(&[][..], Vec::as_slice);
-            Some((group.id, group.capacity(standing, &facts.seen, today)?))
+            Some((
+                group.id,
+                group.capacity(&plant.shifts, standing, &facts.seen, today)?,
+            ))
         })
         .collect::<Option<BTreeMap<_, _>>>()?;
     let mut loads: HashMap<(Kind, Uuid, Date), i64> = HashMap::new();
@@ -1589,6 +1686,8 @@ fn weigh(
                 id: group.id,
                 name: group.name.clone(),
                 machines: group.machines,
+                shifts: group.shifts.clone(),
+                works: (group.shifts.as_ref()).map(|week| shifts::told(&plant.shifts, week)),
                 units: facts.seen.units(group),
                 stopped: facts.seen.standing(group),
                 standstills: (facts.standstills.remove(&group.id.to_string()))
@@ -1610,6 +1709,7 @@ fn weigh(
                 number: week.iso_week(),
             })
             .collect(),
+        shifts: plant.shifts.clone(),
         groups,
         jobs,
         truncated: sold.truncated,
@@ -1956,6 +2056,26 @@ mod tests {
             "A second shift at Turning from 2027-01-04 through 2027-01-08 (15 hours a day per \
              machine) would leave 1 fewer orders too late."
         ));
+        // A company with shifts is offered its own one.
+        let mut shifts = plant();
+        let [early, late] = [21, 22].map(|own| Uuid::from_u128(own).to_string());
+        shifts.shifts = serde_json::from_value(json!([
+            {"id": early, "name": "Early", "from": "06:00", "to": "13:30"},
+            {"id": late, "name": "Late", "from": "13:30", "to": "21:00"},
+        ]))
+        .unwrap();
+        let week = std::array::from_fn(|day| {
+            let works = shifts.groups[1].hours[day].units() > 0;
+            works.then(|| early.clone()).into_iter().collect()
+        });
+        shifts.groups[1].shifts = Some(week);
+        shifts.settle().unwrap();
+        assert_eq!(
+            ways(&shifts),
+            json!([{"group_id": Uuid::from_u128(2), "way": "second_shift", "shift": "Late",
+                    "fewer_late": 1, "hours": [{"from": "2027-01-04", "through": "2027-01-08",
+                                                "hours": "15", "shifts": [early, late]}]}])
+        );
         // Hours that a person set for the week stay, and then nothing helps.
         let mut closed = plant();
         closed.groups[1].exceptions = serde_json::from_value(
@@ -2039,7 +2159,7 @@ mod tests {
             hours: vec![(Uuid::from_u128(2), own)],
             ..Changes::default()
         };
-        let more = load(&[], changes.plant(plant()));
+        let more = load(&[], changes.plant(plant()).ok().unwrap());
         assert_eq!(more.groups[1].weeks[0].capacity.to_string(), "45");
         assert!(more.jobs[..3].iter().all(|job| !job.late));
     }

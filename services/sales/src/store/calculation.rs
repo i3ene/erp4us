@@ -10,7 +10,7 @@ use mongodb::{
     options::{IndexOptions, ReturnDocument},
 };
 use nabs_identity::Scope;
-use nabs_values::{Decimal, Money};
+use nabs_values::{Decimal, Money, Quantity, UnitPrice};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use time::{OffsetDateTime, format_description::well_known::Rfc3339};
@@ -39,6 +39,18 @@ pub(crate) struct SavedCalculation {
     /// People start new calculations from it; it is never offered itself.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub template: bool,
+    /// The lines as the calculation last wrote them into the offer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub offered: Option<Vec<Offered>>,
+}
+
+/// What an offer line said when the calculation wrote it, so that a person's own price shows.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+pub(crate) struct Offered {
+    #[serde(with = "uuid::serde::hyphenated")]
+    pub id: Uuid,
+    pub quantity: Quantity,
+    pub unit_price: UnitPrice,
 }
 
 /// Where a calculation stands, by its quotation.
@@ -193,6 +205,7 @@ impl Store {
                 updated_by_name: actor_name.map(str::to_owned),
                 frozen_at: None,
                 template,
+                offered: None,
             };
             return match collection(&self.db).insert_one(&saved).await {
                 Ok(_) => Ok(Some(saved)),
@@ -216,6 +229,23 @@ impl Store {
             )
             .return_document(ReturnDocument::After)
             .await
+    }
+
+    /// Remembers what was written into the offer; the calculation itself does not change.
+    pub(crate) async fn note_offered(
+        &self,
+        scope: Scope,
+        (quotation, version): (Uuid, u32),
+        offered: &[Offered],
+    ) -> Result<(), Error> {
+        let offered = bson::to_bson(offered).map_err(Error::custom)?;
+        collection(&self.db)
+            .update_one(
+                key(scope, quotation, version),
+                doc! { "$set": { "offered": offered } },
+            )
+            .await?;
+        Ok(())
     }
 
     /// The next version starts from the calculation of the version before, if it has one.

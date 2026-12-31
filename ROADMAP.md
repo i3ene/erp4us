@@ -135,8 +135,10 @@ New capabilities start as a published contract (API first); the UI and the assis
    - "Can we do this?" on a quotation shows three ways: at the end of the queue, by the wished date
      with the orders that would then be late, or with overtime. An enquiry kept in view blocks
      nothing and expires by itself.
-   - Left out: plans to the minute, charts over all machines, shift models, plans per person and an
-     optimiser.
+   - **Done:** a company names its shifts once and a machine group says on which days it works in which.
+     Its hours follow from that, a standstill at night costs nothing, and trying out offers the next shift.
+   - Left out: plans to the minute, charts over all machines, who works in which shift, plans per person
+     and an optimiser.
 
 **Requested: tools and test equipment** (stage 13). A company sees where a drill, a torque wrench or a
 fixture is, who has it and when it has to be inspected next. A tool is an article with a serial number,
@@ -149,7 +151,7 @@ Later, when a real business needs it: quality and complaints (stage 12), batches
 03, 12), customs clearance (stage 07), Machinery Regulation hints in the
 assistant (stage 15, possibly earlier as a small slice because the regulation applies from 2027-01-20),
 and further integrations and localisation (stage 14); larger manufacturing with routings
-and shifts (stages 06, 08).
+(stages 06, 08).
 
 ## How we decide
 

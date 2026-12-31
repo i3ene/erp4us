@@ -134,6 +134,10 @@ def check(profile, summary):
     milling = load["groups"][0]["weeks"]
     assert len(load["weeks"]) == len(milling) == 12 and max(week.get("percent", 0) for week in milling) > 100, load
     assert any(float(week["quotations"]) > 0 for week in milling), milling
+    # Milling works in one shift and turning in two; the others only name their hours.
+    assert [len(shift["name"]) > 0 for shift in load["shifts"]] == [True] * 3, load["shifts"]
+    assert [len(group.get("shifts", [[]])[0]) for group in load["groups"]] == [1, 2, 0, 0], load["groups"]
+    assert load["groups"][1]["weeks"][1]["capacity"] == "67.5", load["groups"][1]
     parts = [job for job in load["jobs"] if job["steps_from"] == "person"]
     assert sorted(len(job["steps"]) for job in parts) == [2, 2, 3], parts
     assert sum("done" in step for job in parts for step in job["steps"]) == 2, parts
