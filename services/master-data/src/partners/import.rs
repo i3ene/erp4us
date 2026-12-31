@@ -10,6 +10,7 @@ use super::{
     text, valid_code, valid_profile_details, valid_vat_id,
 };
 use crate::{
+    countries,
     domain::Scope,
     imports::{Report, Row, Status, repeated, whole},
     store::{InsertError, Store},
@@ -183,7 +184,7 @@ fn wanted(row: &Row, current: Option<&Partner>) -> Result<Wanted, Vec<String>> {
             street: cell("street"),
             postal_code: cell("postal_code"),
             city: cell("city"),
-            country: cell("country").to_uppercase(),
+            country: countries::code(&cell("country")),
         };
         if !address.is_valid() {
             errors.push(
@@ -544,7 +545,7 @@ mod tests {
             ("street", "Musterweg 1"),
             ("postal_code", "70173"),
             ("city", "Stuttgart"),
-            ("country", "de"),
+            ("country", "Deutschland"),
             ("payment_days", "30"),
             ("currency", "eur"),
             ("language", "DE"),

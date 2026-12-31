@@ -2868,7 +2868,7 @@ paths:
 
 
         Partners: `code`, `name`, `roles` (customer, supplier or both) and, all or none of them,
-        `street`, `postal_code`, `city`, `country` (DE), `payment_days`, `currency`
+        `street`, `postal_code`, `city`, `country` (DE, or the usual name in German or English), `payment_days`, `currency`
         (EUR), `language` (de), and optionally `vat_id`. A new partner gets the address as billing and delivery address.
         `contact`, `email` and `phone` are the main contact, also without an address: whom the partner
         already has keeps what the row leaves out, the others stay after them.
@@ -2880,7 +2880,7 @@ paths:
         bought_in_part, service with `unit` H), `sales_price` and `purchase_price` with `currency`, `price_per` (default 1)
         and `unit` (default the stock unit; a standard or registered unit, a standard one also by its German or English name), where the purchase price is quoted in another way also `purchase_currency`,
         `purchase_price_per` and `purchase_unit`, `supplier_code` with `lead_time_days` together (`lead_time_days` alone is for the supplier the Article has, and that supplier alone keeps its lead time), optionally
-        `supplier_article_number` (kept while the supplier stays the same), `stock_unit` (what a new Article is counted in, such as m or kg; pieces when missing; needs master-data.article-unit-roles.write; an Article that is already there keeps its unit, another one is an error row), `minimum_stock` in the stock unit and `vat_percent` (19, 7 or 0; also headed `USt.`, `MwSt.` or `VAT`; none means 19), and for deliveries abroad `tariff_number`, `origin_country` and `net_weight_kg`. A missing
+        `supplier_article_number` (kept while the supplier stays the same), `stock_unit` (what a new Article is counted in, such as m or kg; pieces when missing; needs master-data.article-unit-roles.write; an Article that is already there keeps its unit, another one is an error row), `minimum_stock` in the stock unit and `vat_percent` (19, 7 or 0; also headed `USt.`, `MwSt.` or `VAT`; none means 19), and for deliveries abroad `tariff_number`, `origin_country` (read like `country`) and `net_weight_kg`. A missing
         column or an empty cell keeps the stored value, so re-importing an export with gaps
         changes nothing; `-` in a price cell, in `supplier_code`, `supplier_article_number`, `minimum_stock`, `vat_percent` or a customs column clears that value, and the dry
         run names it as `<field>: cleared`. An Article without commercial facts needs a `kind`
