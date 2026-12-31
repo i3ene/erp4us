@@ -63,7 +63,8 @@ impl View {
             Self::Management => {
                 matches!(
                     kind,
-                    "sales-order-blocked"
+                    "mailbox-failing"
+                        | "sales-order-blocked"
                         | "sales-order-at-risk"
                         | "purchase-order-overdue"
                         | "sales-invoice-overdue"
@@ -571,6 +572,7 @@ mod tests {
     #[test]
     fn management_sees_exceptions_only() {
         let view = View::Management;
+        assert!(view.shows(&item("mailbox-failing", Severity::Problem, None)));
         assert!(view.shows(&item("sales-order-blocked", Severity::Problem, None)));
         assert!(view.shows(&item("sales-order-ship", Severity::Info, None)));
         assert!(!view.shows(&item("quotation-issue", Severity::Info, None)));
