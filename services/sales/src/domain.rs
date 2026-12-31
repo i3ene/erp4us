@@ -32,6 +32,7 @@ mod version;
 use cash_discount::Terms;
 pub(crate) use change::{
     Actor, AmendOrder, CancelOrder, ChangeOrder, ReduceOrder, Rejected, price_new_lines,
+    valid_reference,
 };
 pub(crate) use document::{
     Heading, parcel_label, render as render_document, render_delivery_note, render_invoice,
@@ -1026,6 +1027,12 @@ impl Draft {
             internal: false,
             for_instance_id: None,
         }
+    }
+
+    /// The same order under the customer's own number for it.
+    pub(crate) fn ordered_as(mut self, customer_reference: Option<String>) -> Self {
+        self.customer_reference = customer_reference;
+        self
     }
 
     pub(crate) fn for_instance(mut self, id: Option<Uuid>) -> Self {

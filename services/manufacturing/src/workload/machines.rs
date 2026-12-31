@@ -165,7 +165,7 @@ pub(super) struct UnitView {
 }
 
 /// What the machines reported, for one look at the workload.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(super) struct Seen {
     pub times: Times,
     /// By machine.

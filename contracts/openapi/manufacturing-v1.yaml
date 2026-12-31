@@ -2068,6 +2068,34 @@ components:
                     quotations: { $ref: '#/components/schemas/WorkHours' }
                     percent: { type: integer, description: The orders in percent of the capacity; absent without capacity. }
                     percent_with_quotations: { type: integer }
+        relief:
+          type: array
+          maxItems: 3
+          description: >
+            What would help the orders that wait too long at a machine group, the best first: Saturdays or a second
+            shift for as few weeks as needed. Each is worked out like a trial and nothing is saved. Weeks with other
+            hours that a person set are left alone. Absent if nothing helps, and in a trial.
+          items:
+            type: object
+            additionalProperties: false
+            required: [group_id, way, fewer_late, hours]
+            properties:
+              group_id: { type: string, format: uuid }
+              way: { type: string, enum: [saturday, second_shift] }
+              fewer_late: { type: integer, minimum: 1, description: So many orders fewer are too late. }
+              hours:
+                type: array
+                minItems: 1
+                maxItems: 12
+                description: The other hours, one period a week, as tryWorkload takes them.
+                items:
+                  type: object
+                  additionalProperties: false
+                  required: [from, through, hours]
+                  properties:
+                    from: { type: string, format: date }
+                    through: { type: string, format: date }
+                    hours: { type: string, description: Hours of one machine per day }
         jobs:
           type: array
           description: What is due first comes first.

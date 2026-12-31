@@ -144,6 +144,8 @@ struct SavedConversion {
     converted_at: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     delivery_date: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    customer_reference: Option<String>,
 }
 
 impl SavedQuotation {
@@ -1280,6 +1282,7 @@ impl Store {
                 || conversion.expected_revision != input.expected_revision
                 || conversion.order_id != input.order_id()
                 || conversion.delivery_date != input.delivery_date
+                || conversion.customer_reference != input.customer_reference
             {
                 return Ok(Change::Conflict);
             }
@@ -1313,6 +1316,7 @@ impl Store {
             converted_by_name: actor_name.map(str::to_owned),
             converted_at: timestamp(now)?,
             delivery_date: input.delivery_date.clone(),
+            customer_reference: input.customer_reference.clone(),
         };
         // Without a date of its own, the order keeps the date the customer asked for in the
         // quotation while that date has not passed.
@@ -1338,7 +1342,8 @@ impl Store {
                 accepted_revision: input.expected_revision,
             },
             delivery_date,
-        );
+        )
+        .ordered_as(input.customer_reference.clone());
         let mut order = SavedOrder::converted(scope, order);
         // The accepted quotation is the customer's order: confirm it in the same write.
         let number = self.next_order_number(session, scope).await?;
