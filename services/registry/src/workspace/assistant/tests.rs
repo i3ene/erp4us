@@ -515,6 +515,25 @@ async fn while_the_model_is_away_the_simple_assistant_answers_and_says_so() {
 }
 
 #[tokio::test]
+async fn a_hiccup_of_the_model_is_asked_again_once() {
+    let ((_, body), model, _) = run(
+        Setup::new(),
+        vec![
+            tool("article_search", &json!({"query": "motor"})),
+            Reply::json(503, &json!({})),
+            done("Article NM2-AUT-00002 is Motor 24V."),
+        ],
+        default_owner().await,
+    )
+    .await;
+    assert_eq!(
+        body["answer"], "Article NM2-AUT-00002 is Motor 24V.",
+        "{body}"
+    );
+    assert_eq!(model.count(), 3);
+}
+
+#[tokio::test]
 async fn an_empty_search_says_what_was_searched_in_the_persons_language() {
     let owner = owner(vec![(
         "/v1/articles:search",

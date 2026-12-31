@@ -23,7 +23,7 @@ pub(super) fn spec() -> Spec {
                       revenue, open orders and quotations, what the customer still owes (open_items: \
                       count, amount and overdue), open and overdue purchase \
                       orders, delivery reliability, the exceptions with their next step, and the latest \
-                      notes (what was said, when and by whom)."
+                      notes. Not for going through all partners: list_records does that."
             .into(),
         permission: partner_file::READ.into(),
         kind: TOOL.into(),

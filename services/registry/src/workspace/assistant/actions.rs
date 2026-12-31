@@ -1809,12 +1809,12 @@ pub(super) fn propose_stock_purchase(
     let priced = lines.iter().filter(|line| line["unit_price"].is_object());
     let (pricing, preise) = match priced.count() {
         0 => (
-            " Procurement prices it at each article's purchase price when it saves the draft;",
-            " Procurement setzt beim Speichern den Einkaufspreis jedes Artikels ein;",
+            " Each article's purchase price is filled in with the draft;",
+            " Der Einkaufspreis jedes Artikels kommt mit dem Entwurf dazu;",
         ),
         count if count < lines.len() => (
-            " Where no price is shown, Procurement takes the article's purchase price when it saves the draft;",
-            " Wo kein Preis steht, setzt Procurement beim Speichern den Einkaufspreis des Artikels ein;",
+            " Where no price is shown, the article's purchase price is filled in with the draft;",
+            " Wo kein Preis steht, kommt der Einkaufspreis des Artikels mit dem Entwurf dazu;",
         ),
         _ => ("", ""),
     };
