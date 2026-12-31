@@ -1003,7 +1003,8 @@ paths:
         Requires manufacturing.workload.report or manufacturing.workload.write. Reports that a machine sets up or
         runs for a work step, from when to when; without to it goes on. It is the time of the machine: no person's working time changes, and one
         access can report for many machines. The machine is one of the units of a machine group. The client chooses
-        the ID; the same report again changes nothing, and with to it ends. Anything else corrects it, keeps what it
+        the ID; the same report again changes nothing, and with to it ends. Once it ended, the same work without to
+        arrives late and changes nothing. Anything else corrects it, keeps what it
         said before in changes, and is possible even when the machine or the step is gone meanwhile; with to equal to
         from it counts nothing. The first report of a step begins the step; it is done only when somebody says so.
         Good pieces and scrap belong to the step and move no stock. 409 machine_busy with report_id when the machine

@@ -24,6 +24,8 @@ use uuid::Uuid;
 pub(super) const PERMISSIONS: [&str; 2] = [READ, DEFINE];
 /// As many as a person still reads before confirming.
 const MAX_CLASSES: usize = 8;
+/// Eight classes with sixteen attributes each and all their choices.
+pub(super) const MAX_BYTES: usize = 256 * 1024;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]

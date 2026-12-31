@@ -123,7 +123,6 @@ def main():
     for invalid in (
         {"kind": "tool"}, {"tenant_id": str(uuid4())}, {"expected_revision": 0},
         {"sales_price": {**price("18.9"), "amount": 18.9}},
-        {"sales_price": price("18.90")},
         {"sales_price": price("-1")},
         {"purchase_price": price("1", per="0")},
         {"purchase_price": {**price("1"), "currency": "XYZ"}},

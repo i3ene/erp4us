@@ -123,11 +123,13 @@ fn valid_text(value: &str) -> bool {
     value.chars().count() <= 240 && !value.trim().is_empty() && !value.chars().any(char::is_control)
 }
 
-/// A positive quantity below one million with at most three decimals.
+/// A positive quantity below one million with at most three decimals. The text is saved as it is,
+/// so it has to be the canonical one.
 fn valid_quantity(value: &str) -> bool {
     value.parse::<Decimal>().is_ok_and(|quantity| {
         quantity.is_positive()
             && quantity.scale() <= 3
+            && quantity.to_string() == value
             && Decimal::new(1_000_000, 0).is_ok_and(|limit| quantity < limit)
     })
 }

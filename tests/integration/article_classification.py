@@ -63,6 +63,13 @@ def classes_with_their_attributes(request):
     assert [row["status"] for row in checked["classes"]] == ["new", "new"], checked
     assert checked["classes"][1]["attributes"][0]["status"] == "differs", checked
     assert send(CLASSES, {"classes": [{**wanted["classes"][0], "extra": 1}]})[0] == 422
+    # As many as one request may name.
+    most = {"classes": [{"name": f"Kind {number} {mark}", "attributes": [
+        {"name": f"Property {number}-{slot} {mark}", "required": False, "constraint": {
+            "type": "enum", "allowed_values": [f"Choice {choice}" for choice in range(16)]}}
+        for slot in range(16)]} for number in range(8)]}
+    status, checked = send(f"{CLASSES}:check", most)
+    assert status == 200 and len(checked["classes"]) == 8, checked
 
 
 def exercise(request):
