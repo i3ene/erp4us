@@ -2682,6 +2682,7 @@ components:
       type: object
       required: [sku, name, quantity, unit]
       properties:
+        accepts: { $ref: '#/components/schemas/ArticleVersion', description: Of a component; the lowest version that fits. A part with a new version keeps its number. }
         requirement: { $ref: '#/components/schemas/VersionRequirement' }
         sku: { type: string }
         name: { type: string }

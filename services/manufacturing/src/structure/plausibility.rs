@@ -738,6 +738,7 @@ mod tests {
 
         let total = |quantity: &str| Total {
             requirement: None,
+            accepts: None,
             sku: "CABLE".into(),
             name: "Cable".into(),
             revision: None,
