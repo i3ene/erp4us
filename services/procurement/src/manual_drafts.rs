@@ -27,6 +27,7 @@ pub(super) struct Command {
 #[serde(deny_unknown_fields)]
 struct Line {
     description: String,
+    #[serde(default, deserialize_with = "optional_number")]
     quantity: Option<String>,
     unit: Option<String>,
     #[serde(default, deserialize_with = "optional_object")]
@@ -103,6 +104,15 @@ fn optional_object<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
     Option::<JsonObject<T>>::deserialize(input).map(|value| value.map(|JsonObject(inner)| inner))
 }
 
+/// 2.50 is 2.5; what is no number stays as it is and is refused later.
+fn optional_number<'de, D: Deserializer<'de>>(input: D) -> Result<Option<String>, D::Error> {
+    let text = Option::<String>::deserialize(input)?;
+    Ok(text.map(|text| {
+        text.parse::<Decimal>()
+            .map_or(text, |number| number.to_string())
+    }))
+}
+
 pub(crate) mod optional_id {
     use super::*;
 
@@ -123,13 +133,11 @@ fn valid_text(value: &str) -> bool {
     value.chars().count() <= 240 && !value.trim().is_empty() && !value.chars().any(char::is_control)
 }
 
-/// A positive quantity below one million with at most three decimals. The text is saved as it is,
-/// so it has to be the canonical one.
+/// A positive quantity below one million with at most three decimals.
 fn valid_quantity(value: &str) -> bool {
     value.parse::<Decimal>().is_ok_and(|quantity| {
         quantity.is_positive()
             && quantity.scale() <= 3
-            && quantity.to_string() == value
             && Decimal::new(1_000_000, 0).is_ok_and(|limit| quantity < limit)
     })
 }
@@ -236,9 +244,27 @@ mod tests {
             assert!(valid_quantity(value), "{value}");
         }
         for value in [
-            "0", "0.0", "0001", "1.0001", "1.10", ".1", "1.", "-1", "1e2", "1000000",
+            "0", "0.0", "0001", "1.0001", ".1", "1.", "-1", "1e2", "1000000",
         ] {
             assert!(!valid_quantity(value), "{value}");
+        }
+    }
+
+    #[test]
+    fn a_number_is_read_the_way_people_write_it() {
+        let read = |quantity: &str, price: &str| {
+            serde_json::from_value::<Command>(json!({
+                "command_id": Uuid::new_v4(), "expected_revision": 0,
+                "line": {"description": "Calibration", "quantity": quantity,
+                         "price": {"currency": "EUR", "unit_price": price}}}))
+        };
+        for (price, saved) in [("48", "48.00"), ("48.5", "48.50"), ("48.00", "48.00")] {
+            let line = serde_json::to_value(read("2.50", price).unwrap().line).unwrap();
+            assert_eq!(line["quantity"], "2.5");
+            assert_eq!(line["price"]["unit_price"], saved);
+        }
+        for price in ["48.005", "-1", "48,00", ".5", "", "10000000"] {
+            assert!(read("1", price).is_err(), "{price}");
         }
     }
 
