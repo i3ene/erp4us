@@ -217,9 +217,17 @@ impl Put {
 
     /// The report goes on or ends now, with more pieces. Everything else corrects it.
     fn goes_on_as(&self, next: &Self) -> bool {
-        self.to.is_none()
-            && (self.machine_id, self.kind, &self.from, &self.step)
-                == (next.machine_id, next.kind, &next.from, &next.step)
+        self.to.is_none() && self.is_same_work(next)
+    }
+
+    /// It ended, and this is an earlier report of the same work that arrives only now.
+    fn ended_after(&self, late: &Self) -> bool {
+        self.to.is_some() && late.to.is_none() && self.is_same_work(late)
+    }
+
+    fn is_same_work(&self, other: &Self) -> bool {
+        (self.machine_id, self.kind, &self.from, &self.step)
+            == (other.machine_id, other.kind, &other.from, &other.step)
     }
 }
 
@@ -440,7 +448,7 @@ pub(super) async fn put(
             return Err(missing("no_such_step", "The order has no such step"));
         }
         let report = match known {
-            Some(known) if known.own == own => known,
+            Some(known) if known.own == own || known.own.ended_after(&own) => known,
             known => {
                 let report = next(known, id, own, &by, now()?)?;
                 let saved = Saved {
@@ -606,6 +614,11 @@ mod tests {
         assert!(begun.goes_on_as(&ended));
         assert!(!begun.goes_on_as(&own(json!({"from": "2027-01-08T09:00:00Z"}))));
         assert!(!ended.goes_on_as(&own(json!({"to": "2027-01-08T11:30:00Z", "good": 40}))));
+        // A beginning that arrives after the end does not open the report again.
+        assert!(ended.ended_after(&begun));
+        assert!(!begun.ended_after(&ended));
+        assert!(!ended.ended_after(&own(json!({"from": "2027-01-08T09:00:00Z"}))));
+        assert!(!ended.ended_after(&own(json!({"to": "2027-01-08T11:30:00Z"}))));
         // It is stored with its company and history beside it, and read again.
         let report: Report = serde_json::from_value(json!({
             "id": "1", "updated_at": "", "by": "", "machine_id": Uuid::from_u128(1), "kind": "run",

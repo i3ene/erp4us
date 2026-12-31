@@ -199,7 +199,7 @@ impl Classes {
             .filter_map(|id| self.attributes.get(&id))
             .map(|attribute| format!("{} ({})", attribute.body.name, attribute.body.hint()))
             .collect::<Vec<_>>()
-            .join(", ")
+            .join("; ")
     }
 
     fn name(&self, id: Uuid) -> &str {
@@ -318,13 +318,22 @@ impl Classes {
     }
 }
 
-/// The classes by name, each with its attributes and what their values look like.
-pub(crate) async fn overview(store: &Store, scope: Scope) -> Stored<Vec<(String, String)>> {
+/// The classes by name, each with its attributes and what their values look like, and which of
+/// them every article needs.
+pub(crate) async fn overview(store: &Store, scope: Scope) -> Stored<Vec<[String; 3]>> {
     let known = load(store, scope, std::iter::empty(), &[]).await?;
     let mut classes: Vec<_> = known
         .classes
         .iter()
-        .map(|class| (class.body.name.clone(), known.described(&class.body)))
+        .map(|class| {
+            let needed = class.body.slots().filter(|(_, required)| *required);
+            let needed: Vec<&str> = needed.map(|(id, _)| known.name(id)).collect();
+            [
+                class.body.name.clone(),
+                known.described(&class.body),
+                needed.join("; "),
+            ]
+        })
         .collect();
     classes.sort_unstable();
     Ok(classes)

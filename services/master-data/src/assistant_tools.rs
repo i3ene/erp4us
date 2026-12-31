@@ -183,6 +183,7 @@ fn article_classes() -> Spec {
         columns: vec![
             Column::new("class", "Class", ColumnType::Text),
             Column::new("attributes", "Attributes", ColumnType::Text),
+            Column::new("required", "Required", ColumnType::Text),
         ],
     }
 }
@@ -312,10 +313,11 @@ async fn run(auth: &Auth, store: &Store, name: &str, headers: &HeaderMap, body: 
                 let rows: Vec<Map<String, Value>> = classification::overview(store, scope)
                     .await?
                     .into_iter()
-                    .map(|(class, attributes)| {
+                    .map(|[class, attributes, required]| {
                         Map::from_iter([
                             ("class".to_owned(), class.into()),
                             ("attributes".to_owned(), attributes.into()),
+                            ("required".to_owned(), required.into()),
                         ])
                     })
                     .collect();

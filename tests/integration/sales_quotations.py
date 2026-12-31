@@ -323,7 +323,7 @@ def verify_multi_line(customer_id):
     assert new_offer({**offer, "lines": [line] * 51})[0] == 422
     assert new_offer({**offer, "lines": [{**line, "sku": "NM-9999"}]})[0] == 422
     assert new_offer({**offer, "discount_percent": "100.5"})[0] == 422
-    assert new_offer({**offer, "discount_percent": "2.50"})[0] == 400
+    assert new_offer({**offer, "discount_percent": "2,5"})[0] == 400
     assert new_offer({**offer, "lines": [line] * 50})[0] == 201
     status, _, draft = new_offer(offer)
     assert status == 201 and draft["offer"]["currency"] == "EUR"

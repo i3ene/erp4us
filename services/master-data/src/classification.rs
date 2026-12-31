@@ -113,7 +113,8 @@ pub(crate) fn routes(auth: Auth) -> Router<Store> {
                     .into_iter()
                     .fold(post(together::create), |route, permission| {
                         route.layer(permit(permission))
-                    }),
+                    })
+                    .layer(DefaultBodyLimit::max(together::MAX_BYTES)),
             ),
         )
         .route(
@@ -122,7 +123,8 @@ pub(crate) fn routes(auth: Auth) -> Router<Store> {
                 .into_iter()
                 .fold(post(together::check), |route, permission| {
                     route.layer(permit(permission))
-                }),
+                })
+                .layer(DefaultBodyLimit::max(together::MAX_BYTES)),
         )
         .route(
             "/v1/classification/attributes/resolve",

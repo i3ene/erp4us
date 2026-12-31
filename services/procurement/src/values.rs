@@ -77,9 +77,10 @@ pub fn quote_currencies() -> Result<ValueContext, ValueError> {
         .try_fold(ValueContext::new(), ValueContext::with_currency)
 }
 
-/// Reads canonical whole-count text (`"1"` .. `max`) of the v1 wire.
+/// Reads canonical whole-count text (`"1"` .. `max`) of the v1 wire. Callers keep the text, so
+/// `"1.0"` is none.
 pub fn whole_count(text: &str, max: u64) -> Option<u64> {
-    let value: Decimal = text.parse().ok()?;
+    let value: Decimal = text.parse().ok().filter(|_| !text.contains('.'))?;
     let count = u64::try_from(value.units()).ok()?;
     (value.scale() == 0 && (1..=max).contains(&count)).then_some(count)
 }

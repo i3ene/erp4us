@@ -82,7 +82,7 @@ mod tests {
             balance.document(&stock.balance_id()).unwrap(),
             stored("1.25")
         );
-        for invalid in ["1.250", "01.25", "-1", "0.4", "1.251"] {
+        for invalid in ["01.25", "-1", "0.4", "1.251"] {
             assert!(
                 Balance::read(&stored(invalid), &stock).is_none(),
                 "{invalid}"

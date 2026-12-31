@@ -61,9 +61,9 @@ impl<'de> Deserialize<'de> for CountUnit {
     }
 }
 
-/// Reads canonical whole-count text (`"1"` .. `max`).
+/// Reads canonical whole-count text (`"1"` .. `max`). Callers keep the text, so `"1.0"` is none.
 pub(crate) fn whole_count(text: &str, max: i32) -> Option<i32> {
-    let value: Decimal = text.parse().ok()?;
+    let value: Decimal = text.parse().ok().filter(|_| !text.contains('.'))?;
     let count = i32::try_from(value.units()).ok()?;
     (value.scale() == 0 && (1..=max).contains(&count)).then_some(count)
 }

@@ -78,7 +78,7 @@ paths:
         has under that name, label or synonym is reused when its type, unit and choices fit; a
         missing one is created. A unit may be given by code or name. The same request again
         answers 200 and stores nothing. 409 when a class or attribute name is taken by something
-        else or a unit is unknown; classes:check says which.
+        else or a unit is unknown; classes:check says which. Request bodies are limited to 256 KiB.
       requestBody: &newArticleClasses
         required: true
         content:

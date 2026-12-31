@@ -77,7 +77,7 @@ def main():
              "sku": "NM-1000", "product_revision": "A", "quantity": {"value": "10", "unit": "EA"}}
     verify_owner_denials(draft)
     for change in ({"unit_price": "1.00"}, {"status": "confirmed"}, {"pieces": "10"},
-                   {"quantity": "10"}, {"quantity": {"value": "10.0", "unit": "EA"}},
+                   {"quantity": "10"},
                    {"quantity": {"value": 10, "unit": "EA"}}):
         assert post({**draft, **change})[0] == 400
     missing_partner = str(uuid4())

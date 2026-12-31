@@ -1418,14 +1418,17 @@ mod tests {
         body["shipment_terms"] = "ship-complete".into();
         assert!(serde_json::from_value::<CreateDraft>(body.clone()).is_err());
         body.as_object_mut().unwrap().remove("shipment_terms");
-        for quantity in [
-            json!("10"),
-            json!({"value": 10, "unit": "EA"}),
-            json!({"value": "10.0", "unit": "EA"}),
-        ] {
+        for quantity in [json!("10"), json!({"value": 10, "unit": "EA"})] {
             body["quantity"] = quantity;
             assert!(serde_json::from_value::<CreateDraft>(body.clone()).is_err());
         }
+        // Trailing zeros are read and never written.
+        body["quantity"] = json!({"value": "10.0", "unit": "EA"});
+        let draft: CreateDraft = serde_json::from_value(body.clone()).unwrap();
+        assert_eq!(
+            serde_json::to_value(draft).unwrap()["quantity"]["value"],
+            "10"
+        );
         body["quantity"] = json!({"value": "10", "unit": "KG"});
         assert!(
             !serde_json::from_value::<CreateDraft>(body.clone())
