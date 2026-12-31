@@ -19,6 +19,8 @@ pub(crate) struct Capacity {
     pub exceptions: Vec<(Date, Date, i64)>,
     /// So many machines stand still from a day through a day.
     pub standing: Vec<(Date, Date, i64)>,
+    /// The hours that single machines stood still on a day, in hundredths.
+    pub stopped: Vec<(Date, i64)>,
 }
 
 impl Capacity {
@@ -27,20 +29,28 @@ impl Capacity {
         self.week[usize::from(day.weekday().number_days_from_monday())]
     }
 
-    /// The machines that do not stand still on this day.
-    fn running(&self, day: Date) -> i64 {
+    /// What the group works on this day, in hundredths of an hour. Machines that somebody said
+    /// are standing and those that report it themselves are the same ones, so only the larger
+    /// loss counts.
+    fn all(&self, day: Date) -> i64 {
+        let open = self.open(day);
         let standing = (self.standing.iter())
             .filter(|(from, to, _)| (*from..=*to).contains(&day))
-            .map(|(_, _, machines)| machines);
-        (self.machines - standing.sum::<i64>()).max(0)
+            .map(|(_, _, machines)| machines * open);
+        let stopped = (self.stopped.iter())
+            .filter(|(own, _)| *own == day)
+            .map(|(_, hours)| (*hours).min(open));
+        (self.machines * open - standing.sum::<i64>().max(stopped.sum())).max(0)
     }
 
-    /// What one machine works on this day, in hundredths of an hour. Other hours from Wednesday
-    /// to Tuesday leave a closed weekend closed; other hours for the Saturday alone open it.
+    /// What one machine works on this day at most.
     fn machine(&self, day: Date) -> i64 {
-        if self.running(day) == 0 {
-            return 0;
-        }
+        self.open(day).min(self.all(day))
+    }
+
+    /// The hours of one machine on this day. Other hours from Wednesday to Tuesday leave a closed
+    /// weekend closed; other hours for the Saturday alone open it.
+    fn open(&self, day: Date) -> i64 {
         let usual = self.usual(day);
         (self.exceptions.iter().rev())
             .find(|(from, to, _)| {
@@ -60,9 +70,7 @@ impl Capacity {
 
     /// What the whole group works from a day through a day.
     pub(crate) fn between(&self, from: Date, through: Date) -> i64 {
-        days(from, through)
-            .map(|day| self.machine(day) * self.running(day))
-            .sum()
+        days(from, through).map(|day| self.all(day)).sum()
     }
 }
 
@@ -183,8 +191,7 @@ impl Work {
                 let (mut left, mut day) = (*hours, start);
                 for _ in 0..HORIZON {
                     let others = others.as_ref().and_then(|own| own.get(&(*group, day)));
-                    let free = capacity.machine(day) * capacity.running(day)
-                        - others.copied().unwrap_or(0);
+                    let free = capacity.all(day) - others.copied().unwrap_or(0);
                     let today = capacity.machine(day).min(free).min(left);
                     if today > 0 {
                         taken.insert(day, today);
@@ -410,6 +417,7 @@ mod tests {
             week: [800, 800, 800, 800, 600, 0, 0],
             exceptions,
             standing: Vec::new(),
+            stopped: Vec::new(),
         };
         BTreeMap::from([
             (MILL, group(2, vec![(day(12), day(13), 0)])),
@@ -517,6 +525,22 @@ mod tests {
         assert_eq!(mill.worked(day(4), day(6)), 1600);
         mill.standing.push((day(5), day(5), 1));
         assert_eq!(mill.worked(day(4), day(6)), 800);
+    }
+
+    #[test]
+    fn a_standstill_of_an_hour_takes_an_hour() {
+        let mut mill = groups()[&MILL].clone();
+        mill.stopped = vec![(day(4), 122)];
+        assert_eq!(mill.between(day(4), day(4)), 1600 - 122);
+        assert_eq!(mill.machine(day(4)), 800);
+        // A machine loses no more than its day, and both together no more than theirs.
+        mill.stopped.push((day(4), 2400));
+        assert_eq!(mill.between(day(4), day(4)), 1600 - 122 - 800);
+        assert_eq!(mill.machine(day(4)), 678);
+        // Somebody said as well that a machine stands: it is the same one.
+        mill.stopped = vec![(day(4), 2400)];
+        mill.standing = vec![(day(4), day(4), 1)];
+        assert_eq!(mill.between(day(4), day(4)), 800);
     }
 
     #[test]
