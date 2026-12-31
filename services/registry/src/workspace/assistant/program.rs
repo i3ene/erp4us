@@ -460,8 +460,9 @@ impl Proposable {
                 "propose_article_classes",
                 "New article classes (Artikelklassen) with their attributes, all in one \
                  proposal. An attribute the company has under that name is reused, a missing one \
-                 is created with the class. Look at article_classes first. Later the class is \
-                 given to articles.",
+                 is created with the class. Look at article_classes first. Without that tool the \
+                 access lacks the right \"View classifications\" (Klassifizierungen ansehen): \
+                 say so, it does not mean that there are none.",
                 article_classes::properties(),
                 &["classes"],
             ),
