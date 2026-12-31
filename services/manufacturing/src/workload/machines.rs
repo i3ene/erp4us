@@ -1,8 +1,10 @@
-//! What single machines report: they set up or run for a step of an order, from when to when.
+//! What single machines report: they set up or run for a step of an order, or stand still, from
+//! when to when.
 //! It is the time of the machine, not of a person, so nobody's working time changes and one
 //! access can report for a whole workshop. Planning stays with the machine groups.
 use super::{
     Company, Group, Step, change_step, changed, invalid, now, reporter, saved_groups, steps_of,
+    text,
 };
 use crate::{
     App,
@@ -20,8 +22,13 @@ use mongodb::{
 };
 use nabs_identity::{NamedScope, Scope};
 use serde::{Deserialize, Serialize};
-use std::{collections::HashMap, time::Duration as Wait};
-use time::{Duration, OffsetDateTime, UtcOffset, format_description::well_known::Rfc3339};
+use std::{
+    collections::{BTreeMap, HashMap},
+    time::Duration as Wait,
+};
+use time::{
+    Date, Duration, OffsetDateTime, Time, UtcOffset, format_description::well_known::Rfc3339,
+};
 use uuid::Uuid;
 
 /// A report may come late, but not from another time.
@@ -47,6 +54,8 @@ pub(super) struct Unit {
 enum Kind {
     Setup,
     Run,
+    /// It works on nothing, for the reason it gives.
+    Standstill,
 }
 
 /// The step of an order that the machine works on.
@@ -70,7 +79,12 @@ struct Put {
     /// Absent while it goes on.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     to: Option<String>,
-    step: At,
+    /// Absent when it stands still.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    step: Option<At>,
+    /// Why it stands still.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    reason: Option<String>,
     /// Pieces, of a run only.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     good: Option<u32>,
@@ -135,7 +149,10 @@ pub(super) struct Running {
     report_id: String,
     kind: Kind,
     since: String,
-    step: At,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    step: Option<At>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    reason: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -153,6 +170,8 @@ pub(super) struct Seen {
     pub times: Times,
     /// By machine.
     running: HashMap<Uuid, Running>,
+    /// The seconds that machines stood still, by machine and day.
+    pub stood: HashMap<Uuid, BTreeMap<Date, i64>>,
 }
 
 impl Seen {
@@ -162,6 +181,32 @@ impl Seen {
                 id: unit.id,
                 name: unit.name.clone(),
                 now: self.running.get(&unit.id).cloned(),
+            })
+            .collect()
+    }
+
+    /// What standing still took from the group, in hundredths of an hour: one entry for each
+    /// machine and day.
+    pub(super) fn stopped(&self, group: &Group) -> Vec<(Date, i64)> {
+        (group.units.iter())
+            .filter_map(|unit| self.stood.get(&unit.id))
+            .flatten()
+            .map(|(day, seconds)| (*day, (seconds + 18) / 36))
+            .collect()
+    }
+
+    /// "Lathe 1 since 2027-01-04 10:12: Spindle"
+    pub(super) fn standing(&self, group: &Group) -> Vec<String> {
+        (group.units.iter())
+            .filter_map(|unit| {
+                let now = self.running.get(&unit.id)?;
+                let reason = now.reason.as_ref()?;
+                let since = nabs_company_day::local(read_time(&now.since)?, Some("DE"));
+                let (day, hour, minute) = (since.date(), since.hour(), since.minute());
+                Some(format!(
+                    "{} since {day} {hour:02}:{minute:02}: {reason}",
+                    unit.name
+                ))
             })
             .collect()
     }
@@ -196,6 +241,18 @@ impl Put {
         }
         if to.is_some_and(|to| to < from) {
             return Err("It ends after it began");
+        }
+        if self.kind == Kind::Standstill {
+            if self.step.is_some() || self.good.is_some() || self.scrap.is_some() {
+                return Err("A machine that stands still works on no step and makes no pieces");
+            }
+            if !(self.reason.as_deref()).is_some_and(|reason| text(reason, 80)) {
+                return Err("A machine that stands still gives a reason of up to 80 characters");
+            }
+        } else if self.step.is_none() {
+            return Err("A machine sets up or runs for a step of an order");
+        } else if self.reason.is_some() {
+            return Err("Only a machine that stands still gives a reason");
         }
         if self.kind == Kind::Setup && (self.good.is_some() || self.scrap.is_some()) {
             return Err("Setting up makes no pieces");
@@ -251,6 +308,61 @@ fn company(scope: Scope) -> Document {
     doc! {"tenant_id": company.tenant_id, "organization_id": company.organization_id}
 }
 
+/// The days from one moment to another by the clocks of the company, with their seconds.
+fn by_day(mut from: OffsetDateTime, to: OffsetDateTime) -> Vec<(Date, i64)> {
+    let mut days = Vec::new();
+    while from < to {
+        let local = nabs_company_day::local(from, Some("DE"));
+        let midnight = local.replace_time(Time::MIDNIGHT) + Duration::DAY;
+        let end = midnight.min(to);
+        days.push((local.date(), (end - from).whole_seconds()));
+        from = end;
+    }
+    days
+}
+
+/// How long the machines stood still since a day. One that still does is missing all of today.
+pub(super) async fn stood(
+    app: &App,
+    scope: Scope,
+    since: Date,
+    today: Date,
+) -> Reply<HashMap<Uuid, BTreeMap<Date, i64>>> {
+    #[derive(Deserialize)]
+    struct Stood {
+        #[serde(with = "uuid::serde::hyphenated")]
+        machine_id: Uuid,
+        from: String,
+        to: Option<String>,
+    }
+    let start = since.midnight().assume_utc() - Duration::DAY;
+    let mut wanted = company(scope);
+    wanted.insert("kind", "standstill");
+    let ended = doc! {"to": {"$gte": written(start).unwrap_or_default()}};
+    wanted.insert("$or", vec![doc! {"to": {"$exists": false}}, ended]);
+    let found: Vec<Stood> = (app.workload.reports.clone_with_type::<Stood>())
+        .find(wanted)
+        .projection(doc! {"_id": 0, "machine_id": 1, "from": 1, "to": 1})
+        .await?
+        .try_collect()
+        .await?;
+    let now = OffsetDateTime::now_utc();
+    let mut stood: HashMap<Uuid, BTreeMap<Date, i64>> = HashMap::new();
+    for own in found {
+        let Some(from) = read_time(&own.from) else {
+            continue;
+        };
+        let days = stood.entry(own.machine_id).or_default();
+        for (day, seconds) in by_day(from, own.to.as_deref().and_then(read_time).unwrap_or(now)) {
+            *days.entry(day).or_insert(0) += seconds;
+        }
+        if own.to.is_none() {
+            days.insert(today, Duration::DAY.whole_seconds());
+        }
+    }
+    Ok(stood)
+}
+
 /// The time of the machines on these orders, and what every machine does now.
 pub(super) async fn read(app: &App, scope: Scope, orders: &[String]) -> Reply<Seen> {
     #[derive(Deserialize)]
@@ -299,8 +411,10 @@ pub(super) async fn read(app: &App, scope: Scope, orders: &[String]) -> Reply<Se
     let now = OffsetDateTime::now_utc();
     for Saved { report, .. } in running {
         let own = report.own;
-        let step = (own.step.order_id.to_string(), own.step.step_id.to_string());
-        if let Some(spent) = seen.times.get_mut(&step) {
+        let step = (own.step.as_ref()).map(|at| (at.order_id.to_string(), at.step_id.to_string()));
+        if let Some(step) = step
+            && let Some(spent) = seen.times.get_mut(&step)
+        {
             let since = read_time(&own.from).map_or(0, |from| (now - from).whole_seconds());
             seconds.entry(step).or_default()[own.kind as usize] += since.max(0);
             spent.running = true;
@@ -310,6 +424,7 @@ pub(super) async fn read(app: &App, scope: Scope, orders: &[String]) -> Reply<Se
             kind: own.kind,
             since: own.from,
             step: own.step,
+            reason: own.reason,
         };
         seen.running.insert(own.machine_id, now);
     }
@@ -389,9 +504,15 @@ async fn write(
 }
 
 /// The first report of a step begins it. `done` stays a decision of its own.
-async fn begin(app: &App, headers: &HeaderMap, by: &NamedScope, own: &Put) -> Reply<()> {
-    let day = read_time(&own.from).map_or_else(nabs_company_day::today, nabs_company_day::day);
-    let at = (own.step.order_id, own.step.step_id);
+async fn begin(
+    app: &App,
+    headers: &HeaderMap,
+    by: &NamedScope,
+    from: &str,
+    step: &At,
+) -> Reply<()> {
+    let day = read_time(from).map_or_else(nabs_company_day::today, nabs_company_day::day);
+    let at = (step.order_id, step.step_id);
     // Several machines may begin steps of one order at the same time.
     for _ in 0..5 {
         let begun = change_step(app, headers, by, at, |step| {
@@ -413,8 +534,8 @@ async fn begin(app: &App, headers: &HeaderMap, by: &NamedScope, own: &Put) -> Re
     Err(changed())
 }
 
-/// Reports that a machine works on a step, that it goes on, ended, or was something else. The
-/// same report again changes nothing.
+/// Reports that a machine works on a step or stands still, that it goes on, ended, or was
+/// something else. The same report again changes nothing.
 pub(super) async fn put(
     State(app): State<App>,
     Path(id): Path<Uuid>,
@@ -439,12 +560,15 @@ pub(super) async fn put(
                 return Err(missing("no_such_machine", "There is no such machine"));
             }
         }
-        let step = match steps_of(&app, &headers, by.scope, own.step.order_id).await {
-            Ok((_, steps)) => (steps.into_iter()).find(|step| step.input.id == own.step.step_id),
-            Err(error) if error.status() == StatusCode::NOT_FOUND => None,
-            Err(error) => return Err(error),
+        let step = match &own.step {
+            Some(at) => match steps_of(&app, &headers, by.scope, at.order_id).await {
+                Ok((_, steps)) => (steps.into_iter()).find(|step| step.input.id == at.step_id),
+                Err(error) if error.status() == StatusCode::NOT_FOUND => None,
+                Err(error) => return Err(error),
+            },
+            None => None,
         };
-        if step.is_none() && !is_known(&|known| known.step == own.step) {
+        if own.step.is_some() && step.is_none() && !is_known(&|known| known.step == own.step) {
             return Err(missing("no_such_step", "The order has no such step"));
         }
         let report = match known {
@@ -467,8 +591,10 @@ pub(super) async fn put(
                 saved.report
             }
         };
-        if step.is_some_and(|step| step.begun.is_none() && step.done.is_none()) {
-            begin(&app, &headers, &by, &report.own).await?;
+        if step.is_some_and(|step| step.begun.is_none() && step.done.is_none())
+            && let Some(at) = &report.own.step
+        {
+            begin(&app, &headers, &by, &report.own.from, at).await?;
         }
         Ok(Json(report))
     })
@@ -603,6 +729,45 @@ mod tests {
         ] {
             assert!(check(body(wrong.clone())).is_err(), "{wrong}");
         }
+    }
+
+    #[test]
+    fn a_standstill_has_a_reason_and_no_step() {
+        let stands = |more: serde_json::Value| {
+            let mut own = json!({"machine_id": Uuid::from_u128(1), "kind": "standstill",
+                "from": "2027-01-08T09:12:00Z", "to": "2027-01-08T10:25:00Z", "reason": "Tool broke"});
+            for (key, value) in more.as_object().unwrap() {
+                own[key] = value.clone();
+            }
+            check(own)
+        };
+        assert_eq!(stands(json!({})).unwrap().1, Some(73 * 60));
+        for wrong in [
+            json!({"reason": null}),
+            json!({"reason": " "}),
+            json!({"reason": "x".repeat(81)}),
+            json!({"good": 1}),
+            json!({"step": body(json!({}))["step"]}),
+        ] {
+            assert!(stands(wrong.clone()).is_err(), "{wrong}");
+        }
+        assert!(check(body(json!({"reason": "Tool broke"}))).is_err());
+        assert!(check(body(json!({"step": null}))).is_err());
+    }
+
+    #[test]
+    fn a_night_belongs_to_two_days() {
+        let at = |text| read_time(text).unwrap();
+        let day = |day| Date::from_calendar_date(2027, time::Month::January, day).unwrap();
+        // The company is an hour ahead of UTC.
+        assert_eq!(
+            by_day(at("2027-01-04T22:00:00Z"), at("2027-01-05T00:30:00Z")),
+            [(day(4), 3600), (day(5), 5400)]
+        );
+        assert_eq!(
+            by_day(at("2027-01-04T22:00:00Z"), at("2027-01-04T22:00:00Z")),
+            []
+        );
     }
 
     #[test]

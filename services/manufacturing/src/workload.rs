@@ -307,7 +307,12 @@ impl Group {
         None
     }
 
-    fn capacity(&self, standing: &[Standstill], today: Date) -> Option<Capacity> {
+    fn capacity(
+        &self,
+        standing: &[Standstill],
+        seen: &machines::Seen,
+        today: Date,
+    ) -> Option<Capacity> {
         let mut week = [0; 7];
         for (hours, day) in self.hours.iter().zip(&mut week) {
             *day = hundredths(hours, DAY)?;
@@ -326,6 +331,7 @@ impl Group {
             standing: (standing.iter())
                 .filter_map(|own| own.span(today))
                 .collect(),
+            stopped: seen.stopped(self),
         })
     }
 }
@@ -1136,6 +1142,9 @@ pub(crate) struct GroupLoad {
     /// The machines by name, and what they do now.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     units: Vec<machines::UnitView>,
+    /// The machines that report that they stand still, in words.
+    #[serde(skip)]
+    stopped: Vec<String>,
     /// One per week; the first counts from today on.
     pub(crate) weeks: Vec<Load>,
 }
@@ -1145,6 +1154,7 @@ impl GroupLoad {
     pub(crate) fn standing(&self) -> Option<String> {
         let told: Vec<_> = (self.standstills.iter())
             .map(|own| own.told(self.machines))
+            .chain(self.stopped.iter().cloned())
             .collect();
         (!told.is_empty()).then(|| told.join("; "))
     }
@@ -1334,16 +1344,22 @@ async fn read_with(
             .await?
             .try_collect()
             .await?;
-        let saved = (saved.into_iter())
+        let saved: HashMap<_, _> = (saved.into_iter())
             .map(|own| (own.key.order_id.clone(), own))
             .collect();
         let today = date(&sold.today).ok_or(StatusCode::SERVICE_UNAVAILABLE)?;
+        // What stood still counts from the day the first step began that is still open.
+        let since = (saved.values().flat_map(|own: &SavedSteps| &own.steps))
+            .filter(|step| step.done.is_none())
+            .filter_map(|step| date(&step.begun.as_ref()?.day))
+            .min();
         let mut facts = Facts {
             standstills: standstill::read(app, scope, today).await?,
             starts: changes.starts,
             seen: machines::read(app, scope, &ids).await?,
             ..Facts::default()
         };
+        facts.seen.stood = machines::stood(app, scope, since.unwrap_or(today), today).await?;
         for own in assembly::built(app, scope, &ids).await? {
             facts
                 .built
@@ -1400,7 +1416,7 @@ fn weigh(
         .map(|group| {
             let standing = facts.standstills.get(&group.id.to_string());
             let standing = standing.map_or(&[][..], Vec::as_slice);
-            Some((group.id, group.capacity(standing, today)?))
+            Some((group.id, group.capacity(standing, &facts.seen, today)?))
         })
         .collect::<Option<BTreeMap<_, _>>>()?;
     let mut loads: HashMap<(Kind, Uuid, Date), i64> = HashMap::new();
@@ -1563,6 +1579,7 @@ fn weigh(
                 name: group.name.clone(),
                 machines: group.machines,
                 units: facts.seen.units(group),
+                stopped: facts.seen.standing(group),
                 standstills: (facts.standstills.remove(&group.id.to_string()))
                     .unwrap_or_default()
                     .into_iter()

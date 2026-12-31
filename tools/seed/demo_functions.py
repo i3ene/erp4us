@@ -42,7 +42,7 @@ TEXTS = {
         "machines": {"milling": "Fräsen 5-Achs", "turning": "Drehen", "assembly": "Montage",
                      "commissioning": "Inbetriebnahme"},
         "units": {"milling": "Fräsmaschine 1", "turning": "Drehmaschine 1"},
-        "maintenance": "Wartung",
+        "maintenance": "Wartung", "standstill": "Werkzeugbruch",
         "outside": "Härten beim Dienstleister",
         "parts": {
             "housings": ("Gehäuse nach Zeichnung, 20 Stück", "2400", (("milling", 96), ("turning", 24))),
@@ -97,7 +97,7 @@ TEXTS = {
         "machines": {"milling": "5-axis milling", "turning": "Turning", "assembly": "Assembly",
                      "commissioning": "Commissioning"},
         "units": {"milling": "Milling machine 1", "turning": "Lathe 1"},
-        "maintenance": "Maintenance",
+        "maintenance": "Maintenance", "standstill": "Tool broke",
         "outside": "Hardening by a supplier",
         "parts": {
             "housings": ("Housings to drawing, 20 pieces", "2400", (("milling", 96), ("turning", 24))),
@@ -575,6 +575,12 @@ class Functions:
                         "from": f"{self.history.day(day)}T{start}:00Z", "to": f"{self.history.day(day)}T{end}:00Z",
                         "step": {"order_id": order, "step_id": step}, **pieces})
                 manufacturing.call("PUT", f"/v1/manufacturing/workload/orders/{order}/steps/{step}/done", {"done": True})
+                # The milling machine stands still for an hour now. Older images do not know that yet.
+                stands = datetime.now(timezone.utc) - timedelta(hours=1)
+                report = self.uuid("machine-report", "standstill")
+                manufacturing.call("PUT", f"/v1/manufacturing/machine-reports/{report}", {
+                    "machine_id": self.uuid("machine", "milling"), "kind": "standstill",
+                    "from": f"{stands:%Y-%m-%dT%H:%M:%SZ}", "reason": self.text["standstill"]}, expect=(200, 422))
         # The assembly of the running project is behind it.
         project = self.history.counts["project_order"]
         jobs = manufacturing.call("GET", "/v1/manufacturing/workload")[1]["jobs"]

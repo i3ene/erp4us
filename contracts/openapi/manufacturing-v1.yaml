@@ -936,7 +936,7 @@ paths:
       description: >
         Requires manufacturing.workload.report or manufacturing.workload.write. Reports that machines of a group stand still, changes that, or reports
         with ended that they run again. Their hours are missing until the day they probably run again, and longer as
-        long as nobody reports it. The client chooses the ID; repeating a report changes nothing.
+        long as nobody reports it. A machine that reports its standstill itself is not counted twice. The client chooses the ID; repeating a report changes nothing.
       parameters:
         - $ref: '#/components/parameters/Tenant'
         - $ref: '#/components/parameters/Organization'
@@ -1001,13 +1001,15 @@ paths:
       operationId: putMachineReport
       description: >
         Requires manufacturing.workload.report or manufacturing.workload.write. Reports that a machine sets up or
-        runs for a work step, from when to when; without to it goes on. It is the time of the machine: no person's working time changes, and one
+        runs for a work step, or stands still for a reason, from when to when; without to it goes on. It is the time of the machine: no person's working time changes, and one
         access can report for many machines. The machine is one of the units of a machine group. The client chooses
         the ID; the same report again changes nothing, and with to it ends. Once it ended, the same work without to
         arrives late and changes nothing. Anything else corrects it, keeps what it
         said before in changes, and is possible even when the machine or the step is gone meanwhile; with to equal to
         from it counts nothing. The first report of a step begins the step; it is done only when somebody says so.
-        Good pieces and scrap belong to the step and move no stock. 409 machine_busy with report_id when the machine
+        Good pieces and scrap belong to the step and move no stock. A standstill has a reason and no step. It takes
+        its own time from the hours of the machine group, not a day; as long as it goes on, the machine is missing all
+        of today. A machine never works and stands at once, so end its run where the standstill begins. 409 machine_busy with report_id when the machine
         did something else in that time, 404 no_such_machine or no_such_step.
       parameters:
         - $ref: '#/components/parameters/Tenant'
@@ -1018,14 +1020,23 @@ paths:
         content:
           application/json:
             schema: { $ref: '#/components/schemas/MachineReportInput' }
-            example:
-              machine_id: 5a0c7d1e-3a55-4f0c-9b0e-6d1f7f1c0b01
-              kind: run
-              from: '2027-01-04T10:12:00Z'
-              to: '2027-01-04T11:25:00Z'
-              step: { order_id: 0b6f3c4e-8f57-4a43-9d6c-53c4d3a1c002, step_id: 0b6f3c4e-8f57-4a43-9d6c-53c4d3a1c010 }
-              good: 40
-              scrap: 2
+            examples:
+              run:
+                value:
+                  machine_id: 5a0c7d1e-3a55-4f0c-9b0e-6d1f7f1c0b01
+                  kind: run
+                  from: '2027-01-04T10:12:00Z'
+                  to: '2027-01-04T11:25:00Z'
+                  step: { order_id: 0b6f3c4e-8f57-4a43-9d6c-53c4d3a1c002, step_id: 0b6f3c4e-8f57-4a43-9d6c-53c4d3a1c010 }
+                  good: 40
+                  scrap: 2
+              standstill:
+                value:
+                  machine_id: 5a0c7d1e-3a55-4f0c-9b0e-6d1f7f1c0b01
+                  kind: standstill
+                  from: '2027-01-04T11:25:00Z'
+                  to: '2027-01-04T12:38:00Z'
+                  reason: Tool broke
       responses:
         '200':
           description: The report
@@ -1815,42 +1826,50 @@ components:
         machines: 2
         hours: ['8', '8', '8', '8', '6', '0', '0']
         services: [SRV-MILL]
+    MachineWork:
+      type: string
+      enum: [setup, run, standstill]
+      description: A machine sets up or runs for a step of an order, or stands still for a reason. A standstill takes its time from the hours of the group on that day; while it goes on, the machine is missing all of today.
     MachineReportInput:
       type: object
       additionalProperties: false
-      required: [machine_id, kind, from, step]
+      required: [machine_id, kind, from]
       properties:
         machine_id: { type: string, format: uuid }
-        kind: { type: string, enum: [setup, run] }
+        kind: { $ref: '#/components/schemas/MachineWork' }
         from: { type: string, format: date-time, description: At most a year ago. }
         to: { type: string, format: date-time, description: Absent while it goes on. }
         step:
           type: object
           additionalProperties: false
+          description: Required to set up and to run, refused for a standstill.
           required: [order_id, step_id]
           properties:
             order_id: { type: string, format: uuid, description: The Sales order }
             step_id: { type: string, format: uuid }
+        reason: { type: string, minLength: 1, maxLength: 80, description: Why it stands still; required for a standstill, refused otherwise. }
         good: { type: integer, minimum: 0, maximum: 10000000, description: Good pieces; of a run only. }
         scrap: { type: integer, minimum: 0, maximum: 10000000, description: Pieces for the scrap; of a run only. }
     MachineReport:
       type: object
       additionalProperties: false
-      description: What one machine did for a work step; its times are in UTC.
-      required: [id, machine_id, kind, from, step, updated_at, by]
+      description: What one machine did for a work step, or that it stood still; its times are in UTC.
+      required: [id, machine_id, kind, from, updated_at, by]
       properties:
         id: { type: string, format: uuid }
         machine_id: { type: string, format: uuid }
-        kind: { type: string, enum: [setup, run] }
+        kind: { $ref: '#/components/schemas/MachineWork' }
         from: { type: string, format: date-time, description: At most a year ago. }
         to: { type: string, format: date-time, description: Absent while it goes on. }
         step:
           type: object
           additionalProperties: false
+          description: Required to set up and to run, refused for a standstill.
           required: [order_id, step_id]
           properties:
             order_id: { type: string, format: uuid, description: The Sales order }
             step_id: { type: string, format: uuid }
+        reason: { type: string, minLength: 1, maxLength: 80, description: Why it stands still; required for a standstill, refused otherwise. }
         good: { type: integer, minimum: 0, maximum: 10000000, description: Good pieces; of a run only. }
         scrap: { type: integer, minimum: 0, maximum: 10000000, description: Pieces for the scrap; of a run only. }
         updated_at: { type: string, format: date-time }
@@ -2023,11 +2042,12 @@ components:
                     now:
                       type: object
                       additionalProperties: false
-                      required: [report_id, kind, since, step]
+                      required: [report_id, kind, since]
                       properties:
                         report_id: { type: string, format: uuid }
-                        kind: { type: string, enum: [setup, run] }
+                        kind: { $ref: '#/components/schemas/MachineWork' }
                         since: { type: string, format: date-time }
+                        reason: { type: string }
                         step:
                           type: object
                           additionalProperties: false

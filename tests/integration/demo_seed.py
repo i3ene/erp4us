@@ -145,6 +145,9 @@ def check(profile, summary):
     machine = load["groups"][1]["units"][0]["id"]
     reports = read(MANUFACTURING, f"/v1/manufacturing/machine-reports?machine_id={machine}")["items"]
     assert [report["kind"] for report in reports] == ["run", "run", "run", "setup"], reports
+    # The milling machine stands still and says why.
+    stands = load["groups"][0]["units"][0]["now"]
+    assert stands["kind"] == "standstill" and stands["reason"] and "step" not in stands, stands
     status, _, busy = request(f"/v1/manufacturing/machine-reports/{uuid4()}", json.dumps(
         {key: reports[0][key] for key in ("machine_id", "kind", "from", "to", "step")}).encode(), method="PUT",
         bearer=token(subject=DEMO_SEED_SUBJECT), scope=(DEMO_TENANT, COMPANIES[profile]), origin=MANUFACTURING)
