@@ -183,8 +183,15 @@ def verify(customer, sales):
     assert status == 200 and worded["draft"]["offer"]["lines"][0]["text"] == "- Assembly\n- Test run", worded
     # An edited line is still the same line.
     assert [line["id"] for line in worded["draft"]["offer"]["lines"]] == [item["id"] for item in lines["packages"]]
+    # A price somebody agreed on is named before it is replaced; a recalculation is not.
+    assert "changed_by_hand" not in sales(calculation)[2]["offer"]
+    agreed = {**text, "lines": [{**line, "unit_price": {**line["unit_price"], "amount": "20999"}} if index == 1 else line
+                                for index, line in enumerate(text["lines"])]}
+    assert sales(path, {"expected_revision": 8, "offer": agreed}, method="PUT")[0] == 200
+    assert sales(calculation)[2]["offer"]["changed_by_hand"] == [lines["packages"][1]["id"]]
+    assert sales(path, {"expected_revision": 9, "offer": text}, method="PUT")[0] == 200
     assert document(path + "/versions/2/pdf")[0] == 409
-    status, _, replaced = sales(path + "/issue", {"expected_revision": 8, "valid_until": valid_until()})
+    status, _, replaced = sales(path + "/issue", {"expected_revision": 10, "valid_until": valid_until()})
     assert status == 200 and replaced["version"] == 2 and replaced["quotation_number"] == number, replaced
     assert replaced["replaces"]["version"] == 1 and "draft" not in replaced
     versions = sales(path + "/versions")[2]["items"]

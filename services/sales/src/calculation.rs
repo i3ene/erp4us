@@ -4,7 +4,7 @@
 use crate::{
     Sales, catalog, command_rejection,
     domain::{
-        EACH, LineInput, OfferInput, Prospect, QuotedOffer,
+        EACH, Line, LineInput, OfferInput, Prospect, QuotedOffer,
         calculation::{
             Calculation, CalculationChanges, CalculationInput, CostInput, Package, Source, changes,
         },
@@ -17,7 +17,7 @@ use crate::{
     scope, storage,
     store::{
         SavedQuotation,
-        calculation::{Listed, QuotationName, SavedCalculation, Sort, Stage, Wanted},
+        calculation::{Listed, Offered, QuotationName, SavedCalculation, Sort, Stage, Wanted},
     },
 };
 use axum::{
@@ -176,6 +176,9 @@ struct OfferState {
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     prices_include_vat: bool,
     matches: bool,
+    /// Packages whose line a person gave another price or quantity since it was written.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    changed_by_hand: Vec<Uuid>,
 }
 
 #[derive(Serialize)]
@@ -227,6 +230,38 @@ fn matches(offer: &QuotedOffer, calculation: &Calculation) -> bool {
             })
 }
 
+/// The lines whose price or quantity is not the one last written from the calculation. For an
+/// offer written before that was remembered, the price it has now decides.
+fn changed_by_hand(
+    offer: &QuotedOffer,
+    calculation: &Calculation,
+    offered: Option<&[Offered]>,
+) -> Vec<Uuid> {
+    let as_written = |line: &Line, package: &Package| match offered {
+        Some(offered) => offered
+            .iter()
+            .find(|own| own.id == line.id)
+            .is_none_or(|own| {
+                own.unit_price == *line.unit_price() && own.quantity == *line.quantity()
+            }),
+        None => {
+            line.quantity().value.to_string() == package.pieces.to_string()
+                && piece_price(package).is_some_and(|price| price == line.unit_price().amount)
+        }
+    };
+    calculation
+        .packages
+        .iter()
+        .filter(|package| {
+            let mut lines = offer.lines().iter();
+            lines
+                .find(|line| line.id == package.id)
+                .is_some_and(|line| !as_written(line, package))
+        })
+        .map(|package| package.id)
+        .collect()
+}
+
 fn view(quotation: &SavedQuotation, saved: SavedCalculation) -> CalculationView {
     let offer = quotation
         .working()
@@ -237,6 +272,7 @@ fn view(quotation: &SavedQuotation, saved: SavedCalculation) -> CalculationView 
             total: *offer.total_amount(),
             prices_include_vat: offer.prices_include_vat(),
             matches: matches(offer, &saved.state),
+            changed_by_hand: changed_by_hand(offer, &saved.state, saved.offered.as_deref()),
         });
     CalculationView {
         quotation_id: saved.quotation_id,
@@ -618,14 +654,18 @@ fn cents(amount: &Money) -> Option<Decimal> {
     Decimal::new(amount.minor_units(), 2).ok()
 }
 
+/// The calculated price of one piece. A package is rounded per piece, so this divides exactly.
+fn piece_price(package: &Package) -> Option<Decimal> {
+    let total = package.figures.price;
+    let each = total.minor_units() / i128::from(package.pieces);
+    cents(&Money::from_minor(each, total.currency()).ok()?)
+}
+
 /// The offer line of a package: the pieces of its article, else a flat rate, at the calculated
 /// price. The text the customer already reads stays where the package has none of its own.
 fn line(package: &Package, offer: &QuotedOffer, unit: &str) -> Option<LineInput> {
     let one = Quantity::parse("1", unit).ok()?;
-    let total = package.figures.price;
-    // A package is rounded per piece, so this divides exactly.
-    let each = total.minor_units() / i128::from(package.pieces);
-    let price = Money::from_minor(each, total.currency()).ok()?;
+    let currency = package.figures.price.currency();
     let text = package.text.clone().or_else(|| {
         let mut lines = offer.lines().iter();
         lines
@@ -637,7 +677,7 @@ fn line(package: &Package, offer: &QuotedOffer, unit: &str) -> Option<LineInput>
         title: Some(package.title.clone()),
         product_revision: None,
         quantity: Quantity::parse(&package.pieces.to_string(), unit).ok()?,
-        unit_price: Some(UnitPrice::new(cents(&price)?, price.currency(), one).ok()?),
+        unit_price: Some(UnitPrice::new(piece_price(package)?, currency, one).ok()?),
         discount_percent: None,
         text,
     })
@@ -691,12 +731,26 @@ async fn write_offer(
         .ok_or(StatusCode::UNPROCESSABLE_ENTITY)?;
     let written = QuotedOffer::new(&offer.reworded(lines), customer, &products)?
         .with_line_ids(packages.iter().map(|package| package.id));
-    Ok(app
+    let offered: Vec<_> = written
+        .lines()
+        .iter()
+        .map(|line| Offered {
+            id: line.id,
+            quantity: line.quantity().clone(),
+            unit_price: line.unit_price().clone(),
+        })
+        .collect();
+    let quotation = app
         .orders
         .update_quotation(selected, id, input.expected_quotation_revision, written)
         .await
         .map_err(storage)?
-        .response()?)
+        .response()?;
+    app.orders
+        .note_offered(selected, (id, version), &offered)
+        .await
+        .map_err(storage)?;
+    Ok(quotation)
 }
 
 /// Starts a quotation for any customer, or none yet, from this calculation. The offer stays empty until it
