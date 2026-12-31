@@ -3873,6 +3873,7 @@ components:
               sku: { $ref: '../schemas/register-article-v1.json#/properties/sku' }
               name: { $ref: '../schemas/register-article-v1.json#/properties/name' }
               revision: { type: integer, minimum: 1 }
+              kind: { $ref: '../schemas/article-name-matches-v1.json#/properties/matches/items/properties/kind' }
               assignment_revision: { $ref: '#/components/schemas/PackRevision' }
         next_after: *classificationNextAfter
     ClassificationAttributeOrder:
