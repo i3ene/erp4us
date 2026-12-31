@@ -1,5 +1,5 @@
 //! EUR amounts and unit prices on the wire: text with two decimals.
-use nabs_values::Money;
+use nabs_values::{Decimal, Money};
 use procurement::values;
 use serde::{Deserialize, Deserializer, Serialize, Serializer, de};
 use std::fmt;
@@ -51,7 +51,18 @@ pub(super) struct UnitPrice(pub(super) Eur);
 
 impl<'de> Deserialize<'de> for UnitPrice {
     fn deserialize<D: Deserializer<'de>>(input: D) -> Result<Self, D::Error> {
-        let cents = Eur::deserialize(input)?;
+        // People and programs write 48, 48.5 and 48.00.
+        let text = String::deserialize(input)?;
+        let cents = (text.parse::<Decimal>().ok())
+            .filter(|amount| amount.scale() <= 2)
+            .and_then(|amount| {
+                let cents = 10_i128.pow(2 - u32::from(amount.scale()));
+                amount.units().checked_mul(cents)
+            })
+            .filter(|cents| *cents >= 0)
+            .and_then(|cents| Money::from_minor(cents, nabs_values::Currency::EUR).ok())
+            .and_then(Eur::bounded)
+            .ok_or_else(|| de::Error::custom("expected EUR with at most two decimals"))?;
         (cents.as_u64() <= MAX_UNIT_CENTS)
             .then_some(Self(cents))
             .ok_or_else(|| de::Error::custom("EUR unit price exceeds limit"))

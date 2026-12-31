@@ -1292,7 +1292,9 @@ manual_command.validate({**base_manual, "line": {**manual_line, "quantity": "0.1
                                                  "price": {"currency": "EUR", "unit_price": "60.07"}}})
 for extra in ("plan_id", "sku", "cost_attribution", "status"):
     assert not manual_command.is_valid({**base_manual, "line": {**manual_line, extra: "unexpected"}})
-for quantity in (0.125, "0", "01", "0.1250", "1e2", "1000000"):
+manual_command.validate({**base_manual, "line": {**manual_line, "quantity": "2.50",
+                                                 "price": {"currency": "EUR", "unit_price": "48"}}})
+for quantity in (0.125, "0", "0.0", "01", "0.1251", "1e2", "1000000"):
     assert not manual_command.is_valid({**base_manual, "line": {**manual_line, "quantity": quantity}})
 manual_draft = api_validator(procurement_api, "ManualDraft")
 manual_result = {"draft_id": str(uuid4()), "revision": 1, "status": "draft", "cost_attribution": "unsupported",
