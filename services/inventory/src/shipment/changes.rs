@@ -108,7 +108,6 @@ enum Kind {
 impl Command {
     /// Checks that need no storage: text, date and the shape of a replacement.
     fn valid(&self, instance: &str, today: time::Date) -> bool {
-        let replaced = !self.removed.is_empty() && !self.installed.is_empty();
         canonical(&self.command_id).is_some()
             && self
                 .case_id
@@ -119,7 +118,8 @@ impl Command {
             && self.reason.chars().count() <= 500
             && !self.reason.chars().any(char::is_control)
             && self.removed.len() + self.installed.len() <= components::MAX
-            && (self.kind != Some(Kind::PartReplaced) || replaced)
+            // The old part is not named when it was never recorded.
+            && (self.kind != Some(Kind::PartReplaced) || !self.installed.is_empty())
             && self.performed_on.as_deref().is_none_or(|day| {
                 crate::consumer::valid_date(day) && day <= iso(today.next_day()).as_str()
             })
@@ -802,11 +802,15 @@ mod tests {
     }
 
     #[test]
-    fn a_replacement_names_both_parts_and_a_past_day() {
+    fn a_replacement_names_the_new_part_and_a_past_day() {
         let today = time::Date::from_calendar_date(2026, time::Month::December, 18).unwrap();
         let swap = json!({"kind": "part_replaced", "removed": [part(V1, "D-17")],
                           "installed": [part(V2, "D-42")]});
         assert!(command(swap.clone()).valid(V1, today));
+        assert!(
+            command(json!({"kind": "part_replaced", "installed": [part(V2, "D-42")]}))
+                .valid(V1, today)
+        );
         assert!(
             !command(json!({"kind": "part_replaced", "removed": [part(V1, "D-17")]}))
                 .valid(V1, today)
