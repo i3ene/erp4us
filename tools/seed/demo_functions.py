@@ -43,6 +43,7 @@ TEXTS = {
                      "commissioning": "Inbetriebnahme"},
         "units": {"milling": "Fräsmaschine 1", "turning": "Drehmaschine 1"},
         "maintenance": "Wartung", "standstill": "Werkzeugbruch",
+        "shifts": {"early": "Früh", "late": "Spät", "night": "Nacht"},
         "outside": "Härten beim Dienstleister",
         "parts": {
             "housings": ("Gehäuse nach Zeichnung, 20 Stück", "2400", (("milling", 96), ("turning", 24))),
@@ -98,6 +99,7 @@ TEXTS = {
                      "commissioning": "Commissioning"},
         "units": {"milling": "Milling machine 1", "turning": "Lathe 1"},
         "maintenance": "Maintenance", "standstill": "Tool broke",
+        "shifts": {"early": "Early", "late": "Late", "night": "Night"},
         "outside": "Hardening by a supplier",
         "parts": {
             "housings": ("Housings to drawing, 20 pieces", "2400", (("milling", 96), ("turning", 24))),
@@ -159,6 +161,9 @@ WORKED = (("partly-shipped", 6, 210), ("partly-shipped", 5, 465), ("received", 5
           ("received", 3, 390), ("waiting", 2, 90), ("received", 1, 315), ("at-risk", 1, 75),
           ("project", 12, 480), ("project", 11, 450), ("project", 9, 480), ("project", 8, 420), ("project", 7, 510))
 # The machine groups: how many machines, and the usable hours of one from Monday to Friday.
+SHIFTS = {"early": ("06:00", "14:00"), "late": ("14:00", "22:00"), "night": ("22:00", "06:00")}
+# Mills in one shift, so that a second one is worth trying out; turns in two, on Friday in one.
+WORKS_IN = {"milling": [["early"]] * 5 + [[], []], "turning": [["early", "late"]] * 4 + [["early"], [], []]}
 MACHINES = {"milling": (1, "8"), "turning": (1, "7.5"), "assembly": (3, "7.5"), "commissioning": (1, "7.5")}
 # When the orders for parts are due, in days; the third one is still a quotation.
 PARTS_DUE = {"housings": 40, "shafts": 28, "brackets": 45}
@@ -546,14 +551,24 @@ class Functions:
             return
         words, ids = self.text["machines"], {key: self.uuid("machine-group", key) for key in MACHINES}
         services = dict(zip(("assembly", "commissioning"), self.services))
-        manufacturing.call("PUT", path, {"expected_revision": 0, "gap_days": 2, "groups": [
+        shift = {key: self.uuid("shift", key) for key in SHIFTS}
+        plan = {"expected_revision": 0, "gap_days": 2, "shifts": [
+            {"id": shift[key], "name": self.text["shifts"][key], "from": start, "to": end, "break_minutes": 30}
+            for key, (start, end) in SHIFTS.items()], "groups": [
             {"id": ids[key], "name": words[key], "machines": machines, "hours": [hours] * 4 + ["6", "0", "0"],
+             **({"shifts": [[shift[own] for own in day] for day in WORKS_IN[key]]} if key in WORKS_IN else {}),
              **({"services": [services[key]]} if key in services else {}),
              **({"units": [{"id": self.uuid("machine", key), "name": self.text["units"][key]}]}
                 if key in self.text["units"] else {}),
              **({"exceptions": [{"from": self.history.day(9), "through": self.history.day(10), "hours": "0",
                                  "reason": self.text["maintenance"]}]} if key == "milling" else {})}
-            for key, (machines, hours) in MACHINES.items()]})
+            for key, (machines, hours) in MACHINES.items()]}
+        if manufacturing.call("PUT", path, plan, expect=(200, 422))[0] == 422:
+            # Older images know hours only.
+            del plan["shifts"]
+            for group in plan["groups"]:
+                group.pop("shifts", None)
+            manufacturing.call("PUT", path, plan)
         for index, (key, (subject, material, work)) in enumerate(self.text["parts"].items()):
             order = self.parts_order(key, self.customers[index], subject, material, work, words)
             if key == "housings":

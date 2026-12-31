@@ -8,7 +8,10 @@ use serde::Serialize;
 use time::{Date, Duration};
 use uuid::Uuid;
 
-use super::{DAY, Exception, Group, Kind, Plant, Workload, date, decimal, hundredths, in_queue};
+use super::{
+    DAY, Exception, Group, Kind, Plant, Workload, date, decimal, hundredths, in_queue,
+    shifts::{self, Shift},
+};
 
 /// So many machine groups are looked at, and so many ways offered.
 const MOST: usize = 3;
@@ -27,6 +30,9 @@ pub(crate) struct Relief {
     #[serde(with = "uuid::serde::hyphenated")]
     group_id: Uuid,
     way: Way,
+    /// The name of the shift that is added, where the company has shifts.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    shift: Option<String>,
     /// So many orders fewer are too late.
     fewer_late: usize,
     /// The other hours of the machine group, as a trial takes them.
@@ -39,8 +45,11 @@ impl Relief {
         let group = load.groups.iter().find(|own| own.id == self.group_id)?;
         let (first, last) = (self.hours.first()?, self.hours.last()?);
         let way = match self.way {
-            Way::Saturday => "Work on Saturdays",
-            Way::SecondShift => "A second shift",
+            Way::Saturday => "Work on Saturdays".to_owned(),
+            Way::SecondShift => (self.shift.as_ref()).map_or_else(
+                || "A second shift".to_owned(),
+                |own| format!("The shift {own} on top"),
+            ),
         };
         Some(format!(
             "{way} at {} from {} through {} ({} hours a day per machine) would leave {} fewer \
@@ -58,7 +67,15 @@ fn late(load: &Workload) -> usize {
 
 /// The other hours week by week. Weeks for which a person set other hours already, such as
 /// holidays, stay as they are.
-fn hours(group: &Group, way: Way, today: Date, until: Date) -> Option<Vec<Exception>> {
+fn hours(
+    group: &Group,
+    shifts: &[Shift],
+    way: Way,
+    today: Date,
+    until: Date,
+) -> Option<(Vec<Exception>, Option<String>)> {
+    let pattern = shifts::pattern(group);
+    let next = pattern.and_then(|used| shifts::next(shifts, used));
     let shift = (group.hours.iter())
         .filter_map(|own| hundredths(own, DAY))
         .max()
@@ -66,6 +83,9 @@ fn hours(group: &Group, way: Way, today: Date, until: Date) -> Option<Vec<Except
     let (first, last, hours) = match way {
         Way::Saturday if hundredths(&group.hours[5], DAY)? > 0 => return None,
         Way::Saturday => (5, 5, shift),
+        // The company has no further shift.
+        Way::SecondShift if pattern.is_some() && next.is_none() => return None,
+        Way::SecondShift if next.is_some() => (0, 4, shift),
         // There is no second shift where they work around the clock.
         Way::SecondShift if 2 * shift > DAY => return None,
         Way::SecondShift => (0, 4, 2 * shift),
@@ -82,8 +102,14 @@ fn hours(group: &Group, way: Way, today: Date, until: Date) -> Option<Vec<Except
                     .contains(&day)
             })
     };
+    let added = next.filter(|_| way == Way::SecondShift);
+    let works_in = pattern.map(|used| {
+        let mut all = used.clone();
+        all.extend(added.map(Shift::id));
+        all
+    });
     let monday = super::monday(today);
-    (0..WEEKS)
+    let periods = (0..WEEKS)
         .map(|week| monday + Duration::weeks(i64::try_from(week).unwrap_or(0)))
         .take_while(|monday| *monday <= until)
         .map(|monday| {
@@ -98,14 +124,18 @@ fn hours(group: &Group, way: Way, today: Date, until: Date) -> Option<Vec<Except
                 && !(taken.iter()).any(|(a, b)| a <= through && b >= from)
         })
         .map(|(from, through)| {
-            Some(Exception {
+            let mut own = Exception {
                 from: from.max(today).to_string(),
                 through: through.to_string(),
                 hours: decimal(hours).ok()?,
+                shifts: works_in.clone(),
                 reason: None,
-            })
+            };
+            own.settle(shifts).ok()?;
+            Some(own)
         })
-        .collect()
+        .collect::<Option<_>>()?;
+    Some((periods, added.map(|own| own.name().to_owned())))
 }
 
 /// The ways after which fewer orders are too late, the best first and each no longer than it
@@ -133,7 +163,7 @@ pub(super) fn find(
         .take(MOST)
     {
         for way in [Way::Saturday, Way::SecondShift] {
-            let Some(hours) = hours(group, way, today, until) else {
+            let Some((hours, shift)) = hours(group, &plant.shifts, way, today, until) else {
                 continue;
             };
             let fewer = |weeks: usize| {
@@ -160,6 +190,7 @@ pub(super) fn find(
             found.push(Relief {
                 group_id: group.id,
                 way,
+                shift,
                 fewer_late: most,
                 hours: hours[..low].to_vec(),
             });

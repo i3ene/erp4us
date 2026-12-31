@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Not Another Business System — Manufacturing planning
-  version: 1.23.0
+  version: 1.24.0
   description: Gross planning against stored, revisioned manufacturing structures; BOM authoring with multi-level explosion and where-used navigation; BOM import from CAD or PDM systems as drafts; measured planning definitions and run release; and assembly orders that build a Sales order line from its released BOM. Manufacturing posts no stock itself; Inventory books assembly orders and measured runs.
 security:
   - AccessToken: []
@@ -908,7 +908,8 @@ paths:
       description: >
         Requires manufacturing.settings.write. Replaces all machine groups. expected_revision is the revision read
         (0 before the first write); another one is 409 workload_changed. Names are unique, and the hours of a service
-        belong to one group.
+        belong to one group. A company may name its shifts here and say per group in which it works; changing the
+        times of a shift changes the hours of every group that works in it.
       requestBody:
         required: true
         content:
@@ -919,6 +920,7 @@ paths:
               required: [expected_revision, groups, gap_days]
               properties:
                 expected_revision: { type: integer, minimum: 0 }
+                shifts: { type: array, maxItems: 10, description: Replaces all shifts; absent means none., items: { $ref: '#/components/schemas/Shift' } }
                 groups: { type: array, maxItems: 50, items: { $ref: '#/components/schemas/MachineGroup' } }
                 gap_days: { $ref: '#/components/schemas/GapDays' }
       responses:
@@ -1136,12 +1138,14 @@ paths:
                   description: Other hours of a machine group for a while, on top of its own exceptions.
                   items:
                     type: object
-                    required: [group_id, from, through, hours]
+                    anyOf: [{ required: [hours] }, { required: [shifts] }]
+                    required: [group_id, from, through]
                     properties:
                       group_id: { type: string, format: uuid }
                       from: { type: string, format: date }
                       through: { type: string, format: date }
                       hours: { type: string, description: Hours of one machine per day }
+                      shifts: { $ref: '#/components/schemas/ShiftIds' }
                       reason: { type: string, minLength: 1, maxLength: 80 }
       responses:
         '200':
@@ -1690,6 +1694,7 @@ components:
             required: [revision, groups, gap_days]
             properties:
               revision: { type: integer, minimum: 0 }
+              shifts: { type: array, maxItems: 10, description: Absent when the company names none., items: { $ref: '#/components/schemas/Shift' } }
               groups: { type: array, maxItems: 50, items: { $ref: '#/components/schemas/MachineGroup' } }
               gap_days: { $ref: '#/components/schemas/GapDays' }
               updated_at: { type: string, format: date-time }
@@ -1776,11 +1781,40 @@ components:
       type: string
       pattern: '^\d{1,5}(\.\d{1,2})?$'
       description: Minutes as a decimal with up to two places, at most 60000.
+    Shift:
+      type: object
+      additionalProperties: false
+      description: When people work. Who works in it is not planned.
+      required: [id, name, from, to]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string, minLength: 1, maxLength: 40 }
+        from: { $ref: '#/components/schemas/ClockTime' }
+        to: { $ref: '#/components/schemas/ClockTime', description: Not after from means that it ends the next day; the shift belongs to the day it begins. }
+        break_minutes: { type: integer, minimum: 0, maximum: 1439, default: 0, description: Taken off its hours. Where in the shift the break lies is not known. }
+      example: { id: 5a0c7d1e-3a55-4f0c-9b0e-6d1f7f1c0a11, name: Early, from: '06:00', to: '14:00', break_minutes: 30 }
+    ClockTime:
+      type: string
+      pattern: '^([01]\d|2[0-3]):[0-5]\d$'
+      description: By the clocks of the company.
+    ShiftIds:
+      type: array
+      maxItems: 10
+      uniqueItems: true
+      description: Shifts of the company by id; none means closed. Their hours are 24 at most together.
+      items: { type: string, format: uuid }
+    ShiftWeek:
+      type: array
+      minItems: 7
+      maxItems: 7
+      description: The shifts a machine group works in from Monday to Sunday.
+      items: { $ref: '#/components/schemas/ShiftIds' }
     MachineGroup:
       type: object
       additionalProperties: false
       description: Machines or workplaces that can stand in for each other.
-      required: [id, name, machines, hours]
+      anyOf: [{ required: [hours] }, { required: [shifts] }]
+      required: [id, name, machines]
       properties:
         id: { type: string, format: uuid }
         name: { type: string, minLength: 1, maxLength: 60 }
@@ -1800,8 +1834,9 @@ components:
           type: array
           minItems: 7
           maxItems: 7
-          description: Usable hours of one machine from Monday to Sunday, 0 to 24.
+          description: Usable hours of one machine from Monday to Sunday, 0 to 24. With shifts they follow from them, and what is sent does not count.
           items: { $ref: '#/components/schemas/WorkHours' }
+        shifts: { $ref: '#/components/schemas/ShiftWeek' }
         services:
           type: array
           maxItems: 20
@@ -1814,11 +1849,13 @@ components:
           items:
             type: object
             additionalProperties: false
-            required: [from, through, hours]
+            anyOf: [{ required: [hours] }, { required: [shifts] }]
+            required: [from, through]
             properties:
               from: { type: string, format: date }
               through: { type: string, format: date }
               hours: { $ref: '#/components/schemas/WorkHours' }
+              shifts: { $ref: '#/components/schemas/ShiftIds' }
               reason: { type: string, minLength: 1, maxLength: 80 }
       example:
         id: 5a0c7d1e-3a55-4f0c-9b0e-6d1f7f1c0a01
@@ -1829,7 +1866,7 @@ components:
     MachineWork:
       type: string
       enum: [setup, run, standstill]
-      description: A machine sets up or runs for a step of an order, or stands still for a reason. A standstill takes its time from the hours of the group on that day; while it goes on, the machine is missing all of today.
+      description: A machine sets up or runs for a step of an order, or stands still for a reason. A standstill takes its time from the hours of the group on that day; while it goes on, the machine is missing all of today. Where the group works in shifts, only the time within a shift counts, and one that goes on is missing until the last shift of today ends.
     MachineReportInput:
       type: object
       additionalProperties: false
@@ -2014,6 +2051,7 @@ components:
             properties:
               start: { type: string, format: date, description: Its Monday. }
               number: { type: integer, minimum: 1, maximum: 53 }
+        shifts: { type: array, maxItems: 10, description: The shifts of the company; absent when it names none., items: { $ref: '#/components/schemas/Shift' } }
         groups:
           type: array
           maxItems: 50
@@ -2025,6 +2063,7 @@ components:
               id: { type: string, format: uuid }
               name: { type: string }
               machines: { type: integer }
+              shifts: { $ref: '#/components/schemas/ShiftWeek' }
               standstills:
                 type: array
                 description: Machines that stand still now.
@@ -2082,6 +2121,7 @@ components:
             properties:
               group_id: { type: string, format: uuid }
               way: { type: string, enum: [saturday, second_shift] }
+              shift: { type: string, description: The name of the shift on top; present where the group works in shifts. }
               fewer_late: { type: integer, minimum: 1, description: So many orders fewer are too late. }
               hours:
                 type: array
@@ -2096,6 +2136,7 @@ components:
                     from: { type: string, format: date }
                     through: { type: string, format: date }
                     hours: { type: string, description: Hours of one machine per day }
+                    shifts: { $ref: '#/components/schemas/ShiftIds' }
         jobs:
           type: array
           description: What is due first comes first.

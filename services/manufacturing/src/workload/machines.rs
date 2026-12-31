@@ -3,8 +3,9 @@
 //! It is the time of the machine, not of a person, so nobody's working time changes and one
 //! access can report for a whole workshop. Planning stays with the machine groups.
 use super::{
-    Company, Group, Step, change_step, changed, invalid, now, reporter, saved_groups, steps_of,
-    text,
+    Company, Group, Plant, Step, change_step, changed, invalid, now, reporter, saved_groups,
+    shifts::{self, Shift},
+    steps_of, text,
 };
 use crate::{
     App,
@@ -26,9 +27,7 @@ use std::{
     collections::{BTreeMap, HashMap},
     time::Duration as Wait,
 };
-use time::{
-    Date, Duration, OffsetDateTime, Time, UtcOffset, format_description::well_known::Rfc3339,
-};
+use time::{Date, Duration, OffsetDateTime, UtcOffset, format_description::well_known::Rfc3339};
 use uuid::Uuid;
 
 /// A report may come late, but not from another time.
@@ -164,14 +163,17 @@ pub(super) struct UnitView {
     now: Option<Running>,
 }
 
+/// By machine.
+type Stood = HashMap<Uuid, Vec<(OffsetDateTime, Option<OffsetDateTime>)>>;
+
 /// What the machines reported, for one look at the workload.
 #[derive(Clone, Default)]
 pub(super) struct Seen {
     pub times: Times,
     /// By machine.
     running: HashMap<Uuid, Running>,
-    /// The seconds that machines stood still, by machine and day.
-    pub stood: HashMap<Uuid, BTreeMap<Date, i64>>,
+    /// From when to when machines stood still; without an end they still do.
+    pub stood: Stood,
 }
 
 impl Seen {
@@ -187,12 +189,18 @@ impl Seen {
 
     /// What standing still took from the group, in hundredths of an hour: one entry for each
     /// machine and day.
-    pub(super) fn stopped(&self, group: &Group) -> Vec<(Date, i64)> {
-        (group.units.iter())
-            .filter_map(|unit| self.stood.get(&unit.id))
-            .flatten()
-            .map(|(day, seconds)| (*day, (seconds + 18) / 36))
-            .collect()
+    pub(super) fn stopped(&self, group: &Group, shifts: &[Shift], today: Date) -> Vec<(Date, i64)> {
+        let mut lost = Vec::new();
+        for stood in (group.units.iter()).filter_map(|unit| self.stood.get(&unit.id)) {
+            let mut days: BTreeMap<Date, i64> = BTreeMap::new();
+            for own in stood {
+                for (day, seconds) in shifts::lost(group, shifts, *own, today) {
+                    *days.entry(day).or_insert(0) += seconds;
+                }
+            }
+            lost.extend((days.into_iter()).map(|(day, seconds)| (day, (seconds + 18) / 36)));
+        }
+        lost
     }
 
     /// "Lathe 1 since 2027-01-04 10:12: Spindle"
@@ -308,28 +316,10 @@ fn company(scope: Scope) -> Document {
     doc! {"tenant_id": company.tenant_id, "organization_id": company.organization_id}
 }
 
-/// The days from one moment to another by the clocks of the company, with their seconds.
-fn by_day(mut from: OffsetDateTime, to: OffsetDateTime) -> Vec<(Date, i64)> {
-    let mut days = Vec::new();
-    while from < to {
-        let local = nabs_company_day::local(from, Some("DE"));
-        let midnight = local.replace_time(Time::MIDNIGHT) + Duration::DAY;
-        let end = midnight.min(to);
-        days.push((local.date(), (end - from).whole_seconds()));
-        from = end;
-    }
-    days
-}
-
-/// How long the machines stood still since a day. One that still does is missing all of today.
-pub(super) async fn stood(
-    app: &App,
-    scope: Scope,
-    since: Date,
-    today: Date,
-) -> Reply<HashMap<Uuid, BTreeMap<Date, i64>>> {
+/// When the machines stood still since a day.
+pub(super) async fn stood(app: &App, scope: Scope, since: Date) -> Reply<Stood> {
     #[derive(Deserialize)]
-    struct Stood {
+    struct Row {
         #[serde(with = "uuid::serde::hyphenated")]
         machine_id: Uuid,
         from: String,
@@ -340,25 +330,19 @@ pub(super) async fn stood(
     wanted.insert("kind", "standstill");
     let ended = doc! {"to": {"$gte": written(start).unwrap_or_default()}};
     wanted.insert("$or", vec![doc! {"to": {"$exists": false}}, ended]);
-    let found: Vec<Stood> = (app.workload.reports.clone_with_type::<Stood>())
+    let found: Vec<Row> = (app.workload.reports.clone_with_type::<Row>())
         .find(wanted)
         .projection(doc! {"_id": 0, "machine_id": 1, "from": 1, "to": 1})
         .await?
         .try_collect()
         .await?;
-    let now = OffsetDateTime::now_utc();
-    let mut stood: HashMap<Uuid, BTreeMap<Date, i64>> = HashMap::new();
+    let mut stood = Stood::new();
     for own in found {
         let Some(from) = read_time(&own.from) else {
             continue;
         };
-        let days = stood.entry(own.machine_id).or_default();
-        for (day, seconds) in by_day(from, own.to.as_deref().and_then(read_time).unwrap_or(now)) {
-            *days.entry(day).or_insert(0) += seconds;
-        }
-        if own.to.is_none() {
-            days.insert(today, Duration::DAY.whole_seconds());
-        }
+        let to = own.to.as_deref().and_then(read_time);
+        stood.entry(own.machine_id).or_default().push((from, to));
     }
     Ok(stood)
 }
@@ -504,14 +488,18 @@ async fn write(
 }
 
 /// The first report of a step begins it. `done` stays a decision of its own.
-async fn begin(
-    app: &App,
-    headers: &HeaderMap,
-    by: &NamedScope,
-    from: &str,
-    step: &At,
-) -> Reply<()> {
-    let day = read_time(from).map_or_else(nabs_company_day::today, nabs_company_day::day);
+async fn begin(app: &App, headers: &HeaderMap, by: &NamedScope, own: &Put, step: &At) -> Reply<()> {
+    let (from, machine) = (&own.from, own.machine_id);
+    // In a night shift it is still the evening before.
+    let plant = (saved_groups(app, by.scope).await?).map_or_else(Plant::default, |own| own.plant);
+    let day = read_time(from).map_or_else(nabs_company_day::today, |at| {
+        (plant.groups.iter())
+            .find(|group| group.units.iter().any(|unit| unit.id == machine))
+            .map_or_else(
+                || nabs_company_day::day(at),
+                |group| shifts::day(group, &plant.shifts, at),
+            )
+    });
     let at = (step.order_id, step.step_id);
     // Several machines may begin steps of one order at the same time.
     for _ in 0..5 {
@@ -594,7 +582,7 @@ pub(super) async fn put(
         if step.is_some_and(|step| step.begun.is_none() && step.done.is_none())
             && let Some(at) = &report.own.step
         {
-            begin(&app, &headers, &by, &report.own.from, at).await?;
+            begin(&app, &headers, &by, &report.own, at).await?;
         }
         Ok(Json(report))
     })
@@ -753,21 +741,6 @@ mod tests {
         }
         assert!(check(body(json!({"reason": "Tool broke"}))).is_err());
         assert!(check(body(json!({"step": null}))).is_err());
-    }
-
-    #[test]
-    fn a_night_belongs_to_two_days() {
-        let at = |text| read_time(text).unwrap();
-        let day = |day| Date::from_calendar_date(2027, time::Month::January, day).unwrap();
-        // The company is an hour ahead of UTC.
-        assert_eq!(
-            by_day(at("2027-01-04T22:00:00Z"), at("2027-01-05T00:30:00Z")),
-            [(day(4), 3600), (day(5), 5400)]
-        );
-        assert_eq!(
-            by_day(at("2027-01-04T22:00:00Z"), at("2027-01-04T22:00:00Z")),
-            []
-        );
     }
 
     #[test]

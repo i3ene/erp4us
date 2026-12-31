@@ -83,13 +83,15 @@ impl Trial {
 
 impl Changes {
     /// The machine groups with the other hours; the last one counts, as when it is saved.
-    pub(super) fn plant(&self, mut plant: Plant) -> Plant {
+    pub(super) fn plant(&self, mut plant: Plant) -> Reply<Plant> {
         for (id, own) in &self.hours {
             if let Some(group) = plant.groups.iter_mut().find(|group| group.id == *id) {
-                group.exceptions.push(own.clone());
+                let mut own = own.clone();
+                own.settle(&plant.shifts).map_err(invalid)?;
+                group.exceptions.push(own);
             }
         }
-        plant
+        Ok(plant)
     }
 }
 
