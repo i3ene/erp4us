@@ -23,7 +23,7 @@ use serde::{Deserialize, Serialize};
 use std::{collections::BTreeSet, time::Duration};
 use uuid::Uuid;
 
-const READ: &str = "inventory.reservation.read";
+pub(super) const READ: &str = "inventory.reservation.read";
 pub(super) const SHIP: &str = "inventory.shipment.write";
 /// A shipment names up to 50 lines and 200 serial numbers.
 const BODY_LIMIT: usize = 64 * 1024;
