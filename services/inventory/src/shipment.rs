@@ -210,6 +210,11 @@ pub(crate) async fn indexes(db: &Database) -> Result<()> {
                     "_id.tenantId": 1, "_id.organizationId": 1, "salesOrderId": 1, "shippedAt": 1,
                 })
                 .build(),
+            IndexModel::builder()
+                .keys(doc! {
+                    "_id.tenantId": 1, "_id.organizationId": 1, "deliveryNoteNumber": 1,
+                })
+                .build(),
         ])
         .await?;
     Ok(())
