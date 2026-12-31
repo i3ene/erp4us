@@ -242,10 +242,10 @@ async fn workload(
         })
         .collect::<Option<Vec<_>>>()
         .ok_or(unavailable)?;
-    // Without the company profile the day is UTC's.
+    // Whoever may not read the company profile gets the day of the other services: Germany's.
     let country = letterhead::country(&headers, verified).await.ok().flatten();
     Ok(Json(Workload {
-        today: crate::domain::local(now, country.as_deref())
+        today: crate::domain::local(now, country.as_deref().or(Some("DE")))
             .date()
             .to_string(),
         orders,
