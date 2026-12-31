@@ -47,6 +47,8 @@ struct Step {
     begun: Option<serde::de::IgnoredAny>,
     done: Option<serde::de::IgnoredAny>,
     built: Option<Pieces>,
+    /// Machines reported their own time on it.
+    machine: Option<serde::de::IgnoredAny>,
 }
 
 #[derive(Clone, Copy, Deserialize)]
@@ -276,7 +278,8 @@ fn hours(job: &Job, entries: &[&Entry]) -> Vec<Finding> {
                 planned,
             ));
         }
-        if step.done.is_some() {
+        // Where a machine reported its time, little time of people says nothing.
+        if step.done.is_some() && step.machine.is_none() {
             done += planned;
             if little(minutes + unnamed, planned) {
                 found.push(about(
@@ -436,6 +439,10 @@ mod tests {
             check(&twice),
             [(Kind::SameTimeTwice, vec!["saw".to_owned()])]
         );
+        // The machine did the work, nobody stood beside it.
+        let alone = json!([{"id": "saw", "title": "Saw", "hours": "2", "done": {"day": DONE},
+            "machine": {"run_minutes": 118}}]);
+        assert_eq!(kinds(alone, &[entry(Some("saw"), 2, None)]), []);
         let clocked = [
             entry(Some("saw"), 60, Some("2026-12-30T08:00:00Z")),
             entry(Some("saw"), 60, Some("2026-12-30T10:00:00Z")),

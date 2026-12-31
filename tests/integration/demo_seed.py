@@ -7,6 +7,7 @@ import subprocess
 import sys
 import time
 from urllib.parse import quote, urlencode
+from uuid import uuid4
 
 from identity_fixture import (DEMO_SEED_SUBJECT, DEMO_TENANT, EXTERNAL_ORGANIZATION, ORGANIZATION,
                               OTHER_ORGANIZATION, token)
@@ -136,6 +137,18 @@ def check(profile, summary):
     parts = [job for job in load["jobs"] if job["steps_from"] == "person"]
     assert sorted(len(job["steps"]) for job in parts) == [2, 2, 3], parts
     assert sum("done" in step for job in parts for step in job["steps"]) == 2, parts
+    # The milling machine reported its own time, which began the step; nobody's working time grew.
+    milled = [step for job in parts for step in job["steps"] if "machine" in step]
+    assert [step["machine"] for step in milled] == [
+        {"setup_minutes": 50, "run_minutes": 210, "good": 14, "scrap": 1, "running": False}], milled
+    assert "begun" in milled[0] and [len(group.get("units", [])) for group in load["groups"]] == [1, 1, 0, 0], load
+    machine = load["groups"][0]["units"][0]["id"]
+    reports = read(MANUFACTURING, f"/v1/manufacturing/machine-reports?machine_id={machine}")["items"]
+    assert [report["kind"] for report in reports] == ["run", "setup"], reports
+    status, _, busy = request(f"/v1/manufacturing/machine-reports/{uuid4()}", json.dumps(
+        {key: reports[0][key] for key in ("machine_id", "kind", "from", "to", "step")}).encode(), method="PUT",
+        bearer=token(subject=DEMO_SEED_SUBJECT), scope=(DEMO_TENANT, COMPANIES[profile]), origin=MANUFACTURING)
+    assert (status, busy["code"], busy["report_id"]) == (409, "machine_busy", reports[0]["id"]), busy
     project = next(job for job in load["jobs"] if job["id"] == history["project_order"])
     # Its five packages are one step for each machine group.
     assert len(project["steps"]) == 2 and project["ready"] < project["delivery_date"], project
