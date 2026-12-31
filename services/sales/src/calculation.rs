@@ -210,10 +210,10 @@ struct Changes {
     changes: CalculationChanges,
 }
 
-/// The offer says what the calculation does: one line per package, in order, at its price.
+/// The offer says what the calculation does: one line per package, in order, at its price. A
+/// discount on the whole offer is the person's own and stays when the lines are written again.
 fn matches(offer: &QuotedOffer, calculation: &Calculation) -> bool {
     !offer.prices_include_vat()
-        && offer.discount().is_none()
         && offer.lines().len() == calculation.packages.len()
         && offer
             .lines()

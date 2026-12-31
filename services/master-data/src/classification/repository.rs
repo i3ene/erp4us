@@ -679,7 +679,7 @@ pub(crate) async fn technical_data(
     store: &Store,
     scope: Scope,
     articles: impl Iterator<Item = Uuid>,
-) -> Result<BTreeMap<Uuid, String>> {
+) -> Result<BTreeMap<Uuid, (String, String)>> {
     let current = collection::<Assignment>(store.database(), CURRENT_ASSIGNMENTS);
     let assigned = records(&current, scope, articles).await?;
     let known = attributes(
@@ -690,17 +690,20 @@ pub(crate) async fn technical_data(
             .flat_map(|record| record.body.written().map(|(id, _)| id)),
     )
     .await?;
+    let classes = collection::<Class>(store.database(), CURRENT_CLASSES);
+    let ids = assigned.values().map(|record| record.body.class_id);
+    let classes = records(&classes, scope, ids).await?;
     Ok(assigned
         .into_values()
         .map(|record| {
+            let class = (classes.get(&record.body.class_id)).map(|class| class.body.name.clone());
             let line: Vec<String> = record
                 .body
                 .written()
                 .filter_map(|(id, value)| Some(format!("{}: {value}", known.get(&id)?.name)))
                 .collect();
-            (record.id, line.join("; "))
+            (record.id, (class.unwrap_or_default(), line.join("; ")))
         })
-        .filter(|(_, line)| !line.is_empty())
         .collect())
 }
 

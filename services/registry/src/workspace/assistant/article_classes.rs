@@ -212,8 +212,13 @@ pub(super) async fn prepare(run: &mut Run<'_>, mut request: Value) -> Result<(),
         for attribute in class["attributes"].as_array().into_iter().flatten() {
             let called = text(&attribute["name"]).unwrap_or_default();
             let (en, de) = kind(&attribute["constraint"]);
-            said.0.push(format!("{called} ({en})"));
-            said.1.push(format!("{called} ({de})"));
+            let (must, muss) = if attribute["required"] == true {
+                (", required", ", Pflicht")
+            } else {
+                ("", "")
+            };
+            said.0.push(format!("{called} ({en}{must})"));
+            said.1.push(format!("{called} ({de}{muss})"));
             if attribute["status"] == "new" && !created.contains(&called) {
                 created.push(called);
             }

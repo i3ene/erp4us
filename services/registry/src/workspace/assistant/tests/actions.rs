@@ -1097,7 +1097,7 @@ async fn article_classes_are_prepared_with_the_attributes_they_need() {
     let summary = proposal["summary"].as_str().unwrap();
     for part in [
         "Dauer (H)",
-        "Einsatzort (Werk / Kunde)",
+        "Einsatzort (Werk / Kunde, Pflicht)",
         "Neue Attribute: Einsatzort, Nachweis",
     ] {
         assert!(summary.contains(part), "{summary}");
