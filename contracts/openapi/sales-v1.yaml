@@ -3832,7 +3832,7 @@ components:
           properties:
             total: { $ref: '#/components/schemas/Money' }
             prices_include_vat: { type: boolean, description: 'The prices of the quotation include VAT, so the calculation, which is net, cannot be written into it. Absent means false.' }
-            matches: { type: boolean, description: The offer has exactly these packages at these prices. }
+            matches: { type: boolean, description: The offer has exactly these packages at these prices. A discount on the whole offer does not count. }
         settings: { $ref: '#/components/schemas/CalculationSettings' }
         packages:
           type: array

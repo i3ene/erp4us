@@ -98,6 +98,7 @@ fn article_search() -> Spec {
             sales_vat(),
             Column::new("purchase_price", "Purchase price", ColumnType::Money),
             Column::new("tags", "Tags", ColumnType::Text),
+            Column::new("class", "Class", ColumnType::Text),
             Column::new("attributes", "Attributes", ColumnType::Text),
             Column::new("article_id", "Article ID", ColumnType::Id),
         ],
@@ -530,6 +531,7 @@ async fn search(
     } else {
         BTreeMap::new()
     };
+    let told = |text: Option<&String>| text.filter(|text| !text.is_empty()).cloned();
     let includes_vat = crate::company_profile::prices_include_vat(store, scope).await?;
     let rows = articles
         .iter()
@@ -543,7 +545,8 @@ async fn search(
                 spec,
                 json!({
                     "tags": tags,
-                    "attributes": data.get(&article.id),
+                    "class": told(data.get(&article.id).map(|(class, _)| class)),
+                    "attributes": told(data.get(&article.id).map(|(_, line)| line)),
                     "article_id": article.id,
                     "sku": article.sku,
                     "name": article.name,
