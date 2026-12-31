@@ -8,7 +8,7 @@ use crate::{
     model::{
         AuditRecord, AuditView, CategoryRecord, CategoryView, DocumentRecord, DocumentView, Entity,
         Link, MAX_CATEGORIES, MAX_REFERENCES, VersionView, description, german_category_name,
-        scoped, search_terms, title, valid_category_code, valid_kind,
+        lowercase, scoped, search_terms, title, valid_category_code, valid_kind, word_pattern,
     },
     owners::Verdict,
     store::{DirectoryPosition, is_duplicate, link_update},
@@ -132,8 +132,7 @@ pub(crate) async fn directory(
         }
     }
     if let Some(text) = &query.q {
-        let words: Vec<String> = text
-            .to_lowercase()
+        let words: Vec<String> = lowercase(text)
             .split(|c: char| !c.is_alphanumeric())
             .filter(|word| !word.is_empty())
             .take(MAX_QUERY_WORDS)
@@ -143,7 +142,7 @@ pub(crate) async fn directory(
             return Err(bad_request("q needs at least one letter or digit"));
         }
         for word in words {
-            all.push(doc! { "search_terms": { "$regex": format!("^{word}") } });
+            all.push(doc! { "search_terms": { "$regex": word_pattern(&word) } });
         }
     }
     if let Some(category) = &query.category {
