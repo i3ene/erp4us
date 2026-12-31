@@ -563,15 +563,17 @@ class Functions:
                 steps.insert(1, {"id": self.uuid("step", key), "title": self.text["outside"], "external_days": 5})
                 manufacturing.call("PUT", f"/v1/manufacturing/workload/orders/{order}/steps",
                                    {"expected_revision": 0, "steps": steps})
-                # The milling machine reported itself: set up, then a first run.
-                for kind, start, end, pieces in (("setup", "07:00", "07:50", {}),
-                                                 ("run", "07:50", "11:20", {"good": 14, "scrap": 1})):
-                    manufacturing.call("PUT", f"/v1/manufacturing/machine-reports/{self.uuid('machine-report', kind)}", {
-                        "machine_id": self.uuid("machine", "milling"), "kind": kind,
-                        "from": f"{self.history.day(-1)}T{start}:00Z", "to": f"{self.history.day(-1)}T{end}:00Z",
-                        "step": {"order_id": order, "step_id": steps[0]["id"]}, **pieces})
             elif key == "shafts":
                 step = self.uuid("cost", f"{key}-turning")
+                # The lathe reported itself: set up, then three days of running.
+                for index, (kind, day, start, end, pieces) in enumerate((
+                        ("setup", -3, "05:00", "06:30", {}), ("run", -3, "06:30", "14:00", {"good": 34, "scrap": 2}),
+                        ("run", -2, "05:00", "13:00", {"good": 38}), ("run", -1, "05:00", "12:00", {"good": 36}))):
+                    report = self.uuid("machine-report", str(index))
+                    manufacturing.call("PUT", f"/v1/manufacturing/machine-reports/{report}", {
+                        "machine_id": self.uuid("machine", "turning"), "kind": kind,
+                        "from": f"{self.history.day(day)}T{start}:00Z", "to": f"{self.history.day(day)}T{end}:00Z",
+                        "step": {"order_id": order, "step_id": step}, **pieces})
                 manufacturing.call("PUT", f"/v1/manufacturing/workload/orders/{order}/steps/{step}/done", {"done": True})
         # The assembly of the running project is behind it.
         project = self.history.counts["project_order"]

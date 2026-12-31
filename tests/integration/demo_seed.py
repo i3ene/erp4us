@@ -137,14 +137,14 @@ def check(profile, summary):
     parts = [job for job in load["jobs"] if job["steps_from"] == "person"]
     assert sorted(len(job["steps"]) for job in parts) == [2, 2, 3], parts
     assert sum("done" in step for job in parts for step in job["steps"]) == 2, parts
-    # The milling machine reported its own time, which began the step; nobody's working time grew.
-    milled = [step for job in parts for step in job["steps"] if "machine" in step]
-    assert [step["machine"] for step in milled] == [
-        {"setup_minutes": 50, "run_minutes": 210, "good": 14, "scrap": 1, "running": False}], milled
-    assert "begun" in milled[0] and [len(group.get("units", [])) for group in load["groups"]] == [1, 1, 0, 0], load
-    machine = load["groups"][0]["units"][0]["id"]
+    # The lathe reported its own time for the turning that is done; nobody's working time grew.
+    turned = [step for job in parts for step in job["steps"] if "machine" in step]
+    assert [step["machine"] for step in turned] == [
+        {"setup_minutes": 90, "run_minutes": 1350, "good": 108, "scrap": 2, "running": False}], turned
+    assert "done" in turned[0] and [len(group.get("units", [])) for group in load["groups"]] == [1, 1, 0, 0], load
+    machine = load["groups"][1]["units"][0]["id"]
     reports = read(MANUFACTURING, f"/v1/manufacturing/machine-reports?machine_id={machine}")["items"]
-    assert [report["kind"] for report in reports] == ["run", "setup"], reports
+    assert [report["kind"] for report in reports] == ["run", "run", "run", "setup"], reports
     status, _, busy = request(f"/v1/manufacturing/machine-reports/{uuid4()}", json.dumps(
         {key: reports[0][key] for key in ("machine_id", "kind", "from", "to", "step")}).encode(), method="PUT",
         bearer=token(subject=DEMO_SEED_SUBJECT), scope=(DEMO_TENANT, COMPANIES[profile]), origin=MANUFACTURING)
