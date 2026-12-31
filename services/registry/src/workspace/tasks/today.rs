@@ -47,9 +47,31 @@ impl View {
         }
     }
 
-    /// Whether an item belongs to this viewpoint. The person's own proposals show everywhere.
+    /// Whether an item belongs to this viewpoint.
     fn shows(self, item: &WorkItem) -> bool {
         let kind = item.kind.as_str();
+        self.names(kind)
+            && match (self, kind) {
+                (
+                    Self::Management,
+                    "supplier-invoice-check" | "service-case" | "maintenance-due",
+                ) => item.severity != Severity::Info,
+                (Self::Sales, "mail-new") => item.area == "sales",
+                (Self::Purchasing, "mail-new") => item.area == "purchasing",
+                _ => true,
+            }
+    }
+
+    /// Whether a list has items for this viewpoint: what is missing elsewhere is not missing here.
+    fn reads(self, source: &str) -> bool {
+        sources::SOURCES
+            .iter()
+            .find(|known| known.name == source)
+            .is_none_or(|known| known.kinds.iter().any(|kind| self.names(kind.id)))
+    }
+
+    /// Whether items of this kind belong here. The person's own proposals show everywhere.
+    fn names(self, kind: &str) -> bool {
         if [
             sources::PROPOSAL.id,
             sources::ASSISTANT_REQUEST.id,
@@ -60,50 +82,46 @@ impl View {
             return true;
         }
         match self {
-            Self::Management => {
-                matches!(
-                    kind,
-                    "sales-order-blocked"
-                        | "sales-order-at-risk"
-                        | "purchase-order-overdue"
-                        | "sales-invoice-overdue"
-                        | "supplier-invoice-overdue"
-                        | "sales-order-ship"
-                ) || (matches!(
-                    kind,
-                    "supplier-invoice-check" | "service-case" | "maintenance-due"
-                ) && item.severity != Severity::Info)
-            }
-            Self::Sales => {
-                matches!(
-                    kind,
-                    "sales-order-at-risk"
-                        | "sales-order-blocked"
-                        | "quotation-follow-up"
-                        | "quotation-convert"
-                        | "quotation-issue"
-                        | "quotation-customer"
-                        | "sales-order-confirm"
-                        | "sales-invoice-overdue"
-                        | "recurring-invoice-due"
-                        | "partner-duplicate"
-                        | "service-case"
-                        | "maintenance-due"
-                ) || (kind == "mail-new" && item.area == "sales")
-            }
-            Self::Purchasing => {
-                matches!(
-                    kind,
-                    "purchase-order-unconfirmed"
-                        | "purchase-order-overdue"
-                        | "supplier-confirmation-mail"
-                        | "reorder"
-                        | "sales-order-blocked"
-                        | "supplier-invoice-check"
-                        | "supplier-invoice-overdue"
-                        | "article-duplicate"
-                ) || (kind == "mail-new" && item.area == "purchasing")
-            }
+            Self::Management => matches!(
+                kind,
+                "sales-order-blocked"
+                    | "sales-order-at-risk"
+                    | "purchase-order-overdue"
+                    | "sales-invoice-overdue"
+                    | "supplier-invoice-overdue"
+                    | "sales-order-ship"
+                    | "supplier-invoice-check"
+                    | "service-case"
+                    | "maintenance-due"
+            ),
+            Self::Sales => matches!(
+                kind,
+                "sales-order-at-risk"
+                    | "sales-order-blocked"
+                    | "quotation-follow-up"
+                    | "quotation-convert"
+                    | "quotation-issue"
+                    | "quotation-customer"
+                    | "sales-order-confirm"
+                    | "sales-invoice-overdue"
+                    | "recurring-invoice-due"
+                    | "partner-duplicate"
+                    | "service-case"
+                    | "maintenance-due"
+                    | "mail-new"
+            ),
+            Self::Purchasing => matches!(
+                kind,
+                "purchase-order-unconfirmed"
+                    | "purchase-order-overdue"
+                    | "supplier-confirmation-mail"
+                    | "reorder"
+                    | "sales-order-blocked"
+                    | "supplier-invoice-check"
+                    | "supplier-invoice-overdue"
+                    | "article-duplicate"
+                    | "mail-new"
+            ),
             Self::Warehouse => matches!(
                 kind,
                 "goods-receipt-expected"
@@ -472,7 +490,11 @@ async fn viewed(
         default,
         offered,
         items,
-        incomplete: gathered.incomplete,
+        incomplete: gathered
+            .incomplete
+            .into_iter()
+            .filter(|source| view.reads(source))
+            .collect(),
     })
 }
 
@@ -581,5 +603,19 @@ mod tests {
         assert!(View::Purchasing.shows(&item("reorder", Severity::Info, None)));
         assert!(!View::Warehouse.shows(&item("reorder", Severity::Info, None)));
         assert!(View::Warehouse.shows(&item("goods-receipt-expected", Severity::Info, None)));
+        let mail = item("mail-new", Severity::Info, None);
+        assert!(View::Sales.shows(&mail) && !View::Purchasing.shows(&mail));
+    }
+
+    #[test]
+    fn a_view_misses_only_the_lists_it_shows() {
+        // The workshop may not see purchase orders, so the order list is never complete for it.
+        assert!(!View::Production.reads("orders"));
+        assert!(View::Production.reads("assembly-orders"));
+        assert!(View::Management.reads("orders"));
+        assert!(View::Sales.reads("mail"));
+        assert!(!View::Warehouse.reads("mail"));
+        // The person's own reminders show everywhere.
+        assert!(View::Production.reads("reminders"));
     }
 }
