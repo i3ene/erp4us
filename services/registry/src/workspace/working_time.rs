@@ -1235,8 +1235,10 @@ async fn correct(
         return Err(CHANGED);
     }
     unchanged(&mut own, entry.revision);
-    // Somebody else's entry stays with no minutes, so that the person sees what became of it.
-    let mine = entry.person == caller.scope.actor.to_string();
+    // Somebody else's entry stays with no minutes, so that the person sees what became of it. So
+    // does one that somebody else corrected: the correction would be gone with it.
+    let actor = caller.scope.actor.to_string();
+    let mine = entry.person == actor && entry.changes.iter().all(|change| change.by == actor);
     if change.minutes == Some(0) && mine {
         let removed = bounded(store.entries.delete_one(own))
             .await

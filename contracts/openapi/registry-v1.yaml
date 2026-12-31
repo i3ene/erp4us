@@ -1257,7 +1257,7 @@ paths:
     post:
       operationId: correctWorkingTime
       description: >-
-        Change one's own entry, or with registry.working-time.correct the finished one of somebody else; only the fields given change. The entry keeps what it said before in `changes`. 0 minutes remove one's own entry; somebody else's stays with 0 minutes. For the work running now, minutes say how long it has been going on so far. With `expected_revision`, 409 when it was corrected since. 422 when the day would have more than 24 hours.
+        Change one's own entry, or with registry.working-time.correct the finished one of somebody else; only the fields given change. The entry keeps what it said before in `changes`. 0 minutes remove one's own entry; somebody else's, or one that somebody else corrected, stays with 0 minutes. For the work running now, minutes say how long it has been going on so far. With `expected_revision`, 409 when it was corrected since. 422 when the day would have more than 24 hours.
       requestBody:
         required: true
         content:

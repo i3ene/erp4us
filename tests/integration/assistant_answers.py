@@ -605,7 +605,8 @@ def verify_working_time(port, writes):
     proposal_call(port, "POST", entry, (404,), body={"minutes": 5}, subject="synthetic-reader")
     proposal_call(port, "POST", entry, (422,), body={"minutes": 5000})
     proposal_call(port, "POST", entry, (200,), body={"minutes": 0})
-    assert len(proposal_call(port, "GET", TIME, (200,))["items"]) == 1
+    # Besides one with hours, the entry that the foreman corrected stays with none.
+    assert [item["minutes"] for item in proposal_call(port, "GET", TIME, (200,))["items"]] == [0, 180]
     # Nothing of it went to another owner.
     assert len(writes) == before
 
@@ -632,11 +633,12 @@ def verify_foreman(port, on_step):
     proposal_call(port, "POST", entry, (422,), body={"minutes": 1440}, subject=FOREMAN)
     left = proposal_call(port, "POST", entry, (200,), body={"minutes": 0}, subject=FOREMAN)["entry"]
     assert [change["minutes"] for change in left["changes"]] == [45, 20], left
-    # The person still sees it, and may take it off for good.
+    # The person still sees it, also after setting it to 0 themselves: the correction stays.
     own = next(item for item in proposal_call(port, "GET", TIME, (200,))["items"] if item["id"] == twice["id"])
     assert own["minutes"] == 0 and own["changes"] == left["changes"], own
     assert own["changes"][0]["by"]["id"] != identity.ACTOR, own
-    proposal_call(port, "POST", entry, (200,), body={"minutes": 0})
+    left = proposal_call(port, "POST", entry, (200,), body={"minutes": 0})["entry"]
+    assert [change["minutes"] for change in left["changes"]] == [45, 20, 0], left
 
 
 def verify_demo_hours(port):
