@@ -1190,6 +1190,7 @@ async fn assemblable(
 }
 
 /// How far an assembly order is, for the workload.
+#[derive(Clone)]
 pub(crate) struct Built {
     pub id: Uuid,
     pub number: String,

@@ -305,7 +305,9 @@ async fn run(
             work_steps(&load, text("order").as_deref(), group.as_deref(), late)
         };
         let total = rows.len() as u64;
-        return Json(Table::new(&spec, arguments, rows, total)).into_response();
+        let mut table = Table::new(&spec, arguments, rows, total);
+        table.note = (load.relief.first()).and_then(|best| best.told(&load));
+        return Json(table).into_response();
     }
     let sku = text("sku").unwrap_or_default().to_ascii_uppercase();
     if !crate::bom::valid_sku(&sku) {

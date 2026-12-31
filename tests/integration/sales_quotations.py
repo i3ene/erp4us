@@ -390,15 +390,19 @@ def convert_multi_line(path, accepted):
     """Every quoted line converts; the order is confirmed, changed and cancelled before shipment."""
     offer = accepted["offer"]
     # Without a date of its own the order keeps the date the customer asked for.
-    command = {"expected_revision": 3, "command_id": str(uuid4()), "order_id": str(uuid4())}
+    command = {"expected_revision": 3, "command_id": str(uuid4()), "order_id": str(uuid4()),
+               "customer_reference": "4500012345"}
     past = {**command, "delivery_date": "2000-01-01"}
     status, _, problem = sales(path + "/conversion", past)
     assert status == 422 and is_problem(problem, 422)
     assert sales(path + "/conversion", {**command, "delivery_date": "15.03.2099"})[0] == 400
+    assert sales(path + "/conversion", {**command, "customer_reference": ""})[0] == 400
     status, _, order = sales(path + "/conversion", command)
     assert status == 201, status
     assert sales(path + "/conversion", command)[0:3:2] == (200, order)
     assert sales(path + "/conversion", {**command, "delivery_date": "2099-03-16"})[0] == 409
+    assert sales(path + "/conversion", {**command, "customer_reference": "4500012346"})[0] == 409
+    assert order["customer_reference"] == "4500012345"
     assert order["status"] == "confirmed" and order["revision"] == 2 and "line" not in order
     assert order["delivery_date"] == "2099-03-15"
     assert [{**line, "id": None} for line in order["lines"]] == [

@@ -7,6 +7,7 @@
 //! every read; delivery dates stay with Sales.
 mod assembled;
 mod machines;
+mod relief;
 mod schedule;
 mod standstill;
 mod trial;
@@ -728,7 +729,7 @@ impl Step {
 }
 
 /// One order as Sales has it: the hours of its calculation.
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 struct Job {
     #[serde(with = "uuid::serde::hyphenated")]
     id: Uuid,
@@ -745,7 +746,7 @@ struct Job {
 }
 
 /// A line of the order in whole pieces.
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 struct Goods {
     #[serde(with = "uuid::serde::hyphenated")]
     line_id: Uuid,
@@ -754,7 +755,7 @@ struct Goods {
     shipped: u32,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 struct Hours {
     #[serde(with = "uuid::serde::hyphenated")]
     id: Uuid,
@@ -764,7 +765,7 @@ struct Hours {
     hours: Decimal,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 struct Sold {
     today: String,
     orders: Vec<Job>,
@@ -1121,6 +1122,9 @@ pub(crate) struct Workload {
     pub(crate) jobs: Vec<JobView>,
     /// There are more open orders or quotations than were counted.
     pub(crate) truncated: bool,
+    /// What would help the orders that wait too long, the best first; not in a trial.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(crate) relief: Vec<relief::Relief>,
 }
 
 #[derive(Serialize)]
@@ -1332,6 +1336,7 @@ async fn read_with(
     let bearer = structure::bearer(headers)?;
     structure::within(async {
         let plant = (saved_groups(app, scope).await?).map_or_else(Plant::default, |own| own.plant);
+        let trial = !changes.starts.is_empty() || !changes.hours.is_empty();
         let plant = changes.plant(plant);
         let sold = sold(&bearer, scope, asked.quotation).await?;
         let ids: Vec<String> = sold.orders.iter().map(|job| job.id.to_string()).collect();
@@ -1379,14 +1384,20 @@ async fn read_with(
                 .map(|(sku, _)| sku)
                 .collect();
         }
-        weigh(&plant, sold, saved, facts, weeks)
-            .ok_or_else(|| Api::from(StatusCode::SERVICE_UNAVAILABLE))
+        let weigh = |plant: &Plant| {
+            weigh(plant, sold.clone(), saved.clone(), facts.clone(), weeks)
+        };
+        let mut load = weigh(&plant).ok_or(StatusCode::SERVICE_UNAVAILABLE)?;
+        if !trial {
+            load.relief = relief::find(&plant, &load, weigh);
+        }
+        Ok(load)
     })
     .await
 }
 
 /// What Manufacturing knows about the assembly of the open orders.
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Facts {
     /// By Sales order.
     built: HashMap<String, Vec<Built>>,
@@ -1602,6 +1613,7 @@ fn weigh(
         groups,
         jobs,
         truncated: sold.truncated,
+        relief: Vec::new(),
     })
 }
 
@@ -1886,7 +1898,7 @@ mod tests {
         let mut offered = job(Uuid::from_u128(4), Some("2027-01-08"), json!([]));
         offered["work"] = json!([{"id": Uuid::from_u128(40), "name": "Turning", "package": null,
                                   "sku": null, "hours": "7.5"}]);
-        let weigh = |standing: Vec<Standstill>| {
+        let weigh = |standing: Vec<Standstill>, plant: &Plant| {
             let saved = (1..=3).map(|id| {
                 let order = Uuid::from_u128(id).to_string();
                 let saved = json!({"_id": {"tenant_id": "t", "organization_id": "o",
@@ -1901,7 +1913,7 @@ mod tests {
                 ..Facts::default()
             };
             let sold = serde_json::from_value(sold).unwrap();
-            let mut load = weigh(&plant(), sold, saved.collect(), facts, 4).unwrap();
+            let mut load = weigh(plant, sold, saved.collect(), facts, 4).unwrap();
             load.jobs.sort_by_key(|job| job.id);
             load
         };
@@ -1910,7 +1922,7 @@ mod tests {
                 .map(|job| (job.ready.clone().unwrap(), job.late, job.waits_at.is_some()))
                 .collect()
         };
-        let load = weigh(Vec::new());
+        let load = weigh(Vec::new(), &plant());
         assert_eq!(
             told(&load),
             [
@@ -1925,10 +1937,36 @@ mod tests {
         // The queue says whom the full week delays.
         assert!(load.groups[1].weeks[0].percent > Some(100));
         assert!(load.jobs.iter().all(|job| !job.full_week));
+        // A Saturday is not enough for the third order; one week with a second shift is.
+        let ways = |plant: &Plant| {
+            let now = weigh(Vec::new(), plant);
+            serde_json::to_value(relief::find(plant, &now, |own| {
+                Some(weigh(Vec::new(), own))
+            }))
+            .unwrap()
+        };
+        assert_eq!(
+            ways(&plant()),
+            json!([{"group_id": Uuid::from_u128(2), "way": "second_shift", "fewer_late": 1,
+                    "hours": [{"from": "2027-01-04", "through": "2027-01-08", "hours": "15"}]}])
+        );
+        let mut now = weigh(Vec::new(), &plant());
+        now.relief = relief::find(&plant(), &now, |own| Some(weigh(Vec::new(), own)));
+        assert!(now.relief[0].told(&now).unwrap().starts_with(
+            "A second shift at Turning from 2027-01-04 through 2027-01-08 (15 hours a day per \
+             machine) would leave 1 fewer orders too late."
+        ));
+        // Hours that a person set for the week stay, and then nothing helps.
+        let mut closed = plant();
+        closed.groups[1].exceptions = serde_json::from_value(
+            json!([{"from": "2027-01-08", "through": "2027-01-09", "hours": "0"}]),
+        )
+        .unwrap();
+        assert_eq!(ways(&closed), json!([]));
         // The lathe stands until Wednesday: nobody in the first week is done in time.
         let standing = json!({"id": Uuid::from_u128(9), "machines": 1, "since": "2027-01-04",
                               "until": "2027-01-06", "updated_at": "", "by": ""});
-        let load = weigh(vec![serde_json::from_value(standing).unwrap()]);
+        let load = weigh(vec![serde_json::from_value(standing).unwrap()], &plant());
         assert_eq!(load.groups[1].weeks[0].capacity.to_string(), "15");
         assert_eq!(load.groups[1].standstills.len(), 1);
         assert!(load.jobs.iter().take(3).all(|job| job.late));

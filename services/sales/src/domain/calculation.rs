@@ -12,8 +12,8 @@
 //!    value. Without any hours the value decides, without any value every package gets the same.
 //! 4. The reserve is a percentage of the subtotal, split by the subtotals.
 //! 5. Each package is rounded to the nearest multiple of the rounding step (half-up; a package
-//!    worth something never becomes free). A step of 0 leaves the cents as they are. A package of
-//!    several pieces of an article is rounded per piece, so the price of one piece is exact.
+//!    worth something never becomes free). A step of 0 leaves the cents as they are. Below ten
+//!    steps whole euros are enough, or the step if it is finer. A package of several pieces of an article is rounded per piece, so the price of one piece is exact.
 use super::{
     EACH, FLAT_RATE, HOURS, offer::valid_price, valid_product_revision, valid_sku, valid_title,
     version::ChangeKind,
@@ -435,6 +435,16 @@ fn rounded(amount: i128, step: i128) -> i128 {
     ((2 * amount + step) / (2 * step) * step).max(step)
 }
 
+/// The step for a price of this size. A step of 100.00 is meant for packages in the thousands; it
+/// would make 300.00 of an article for 29.70. Below ten steps, whole euros are enough.
+fn fitting(step: i128, amount: i128) -> i128 {
+    if amount < 10 * step {
+        step.min(100)
+    } else {
+        step
+    }
+}
+
 fn eur(cents: i128) -> Option<Money> {
     Money::from_minor(cents, Currency::EUR).ok()
 }
@@ -622,11 +632,12 @@ impl Calculation {
                     .map(|(cost, shared)| cost + shared[index]),
                 ..own[index]
             };
+            let before = subtotals[index] + reserves[index];
             let step = match i128::from(package.pieces) {
-                1 => step,
-                pieces => step.max(1) * pieces,
+                1 => fitting(step, before),
+                pieces => fitting(step, before / pieces).max(1) * pieces,
             };
-            let rounded = rounded(subtotals[index] + reserves[index], step);
+            let rounded = rounded(before, step);
             price += rounded;
             done.push(Package {
                 id: package.id,
@@ -1046,9 +1057,10 @@ pub(crate) mod tests {
             let input = input(settings("0", "0", step, "hours"), vec![three], vec![]);
             prices(&calculate(&input)).remove(0)
         };
-        // 333.33 each; at steps of 100 it is 300 each.
+        // 333.33 each; that is below ten steps of 100, so it is 333 each.
         assert_eq!(three("0.00"), "999.99");
-        assert_eq!(three("100.00"), "900.00");
+        assert_eq!(three("100.00"), "999.00");
+        assert_eq!(three("10.00"), "990.00");
         let mut flat = reference();
         flat.packages[0].pieces = 2;
         assert!(!flat.valid());
@@ -1074,8 +1086,13 @@ pub(crate) mod tests {
             .collect();
         shares.sort_unstable();
         assert_eq!(shares, [1, 1, 1, 2, 2, 2, 2]);
-        // Seven packages worth about a euro each stay at one step, not at zero.
-        assert_eq!(prices(&tiny("100.00")), vec!["100.00"; 7]);
+        // Seven packages worth a cent or two each cost one euro, not nothing and not a step.
+        assert_eq!(prices(&tiny("100.00")), vec!["1.00"; 7]);
+        assert_eq!(
+            [0, 2970, 99_999, 100_000].map(|cents| fitting(10_000, cents)),
+            [100, 100, 100, 10_000]
+        );
+        assert_eq!([0, 5, 50].map(|step| fitting(step, 1)), [0, 5, 50]);
         assert_eq!(
             [0, 2, 3, 5, 7, 8].map(|cents| rounded(cents, 5)),
             [0, 5, 5, 5, 5, 10]

@@ -144,6 +144,9 @@ pub(crate) struct ConvertQuotation {
     /// The requested or promised delivery date of the new order, `YYYY-MM-DD`.
     #[serde(default)]
     pub delivery_date: Option<String>,
+    /// The customer's own number for the order.
+    #[serde(default)]
+    pub customer_reference: Option<String>,
     /// The company profile revision Sales keeps for printing; not part of the request.
     #[serde(skip)]
     pub letterhead_revision: Option<u32>,
@@ -790,6 +793,8 @@ async fn convert(
         .delivery_date
         .as_deref()
         .is_some_and(|date| parse_date(date).is_none())
+        || (input.customer_reference.as_deref())
+            .is_some_and(|number| !crate::domain::valid_reference(number))
     {
         return Err(StatusCode::BAD_REQUEST);
     }
