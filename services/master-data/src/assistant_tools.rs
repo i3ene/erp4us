@@ -48,7 +48,8 @@ fn article_search() -> Spec {
         description:
             "List articles (Artikel) and services (Leistungen, kind service). Omit filters \
                       to list all, use limit for a count. Most expensive: sort sales_price, \
-                      direction desc. attributes holds the technical data (Merkmale)."
+                      direction desc. attributes holds the technical data (Merkmale). \
+                      It says nothing about stock."
                 .into(),
         permission: ARTICLE_READ.into(),
         kind: "article".into(),

@@ -1480,8 +1480,7 @@ async fn stock_is_reordered_and_bought_only_after_confirmation() {
     assert_eq!(
         body["answer"],
         "Create a draft purchase order for stock from Synthetic Supply (SUP-WORKS): 3 pcs NM-1000 \
-         Machine NM. Procurement prices it at each article's purchase price when it saves the \
-         draft; nothing is sent to the supplier until the order is issued."
+         Machine NM. Each article's purchase price is filled in with the draft; nothing is sent to the supplier until the order is issued."
     );
     let proposal = &body["proposal"];
     assert_eq!(proposal["command"], "stock_purchase_order");
