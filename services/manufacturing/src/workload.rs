@@ -6,6 +6,7 @@
 //! orders finished needs no report: its hours are not open any more. The dates are worked out on
 //! every read; delivery dates stay with Sales.
 mod assembled;
+mod machines;
 mod schedule;
 mod standstill;
 mod trial;
@@ -83,6 +84,8 @@ pub(crate) fn routes() -> Router<App> {
             "/v1/manufacturing/machine-groups/{group}/standstills/{id}",
             put(standstill::put),
         )
+        .route("/v1/manufacturing/machine-reports", get(machines::list))
+        .route("/v1/manufacturing/machine-reports/{id}", put(machines::put))
         .route("/v1/manufacturing/workload", get(workload))
         .route("/v1/manufacturing/workload:try", post(trial::post))
         .route(STEPS, get(steps).put(save_steps))
@@ -96,6 +99,7 @@ pub(crate) struct Records {
     groups: Collection<SavedGroups>,
     steps: Collection<SavedSteps>,
     standstills: Collection<standstill::Saved>,
+    reports: Collection<machines::Saved>,
 }
 
 impl Records {
@@ -104,7 +108,12 @@ impl Records {
             groups: database.collection("machine_groups"),
             steps: database.collection("order_steps"),
             standstills: database.collection("machine_standstills"),
+            reports: database.collection("machine_reports"),
         }
+    }
+
+    pub(crate) async fn ensure_indexes(&self) -> mongodb::error::Result<()> {
+        machines::ensure_indexes(&self.reports).await
     }
 }
 
@@ -133,6 +142,9 @@ struct Group {
     id: Uuid,
     name: String,
     machines: u32,
+    /// The machines by name, for a company whose machines report themselves.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    units: Vec<machines::Unit>,
     /// Usable hours of one machine from Monday to Sunday.
     #[serde(deserialize_with = "week")]
     hours: [Decimal; 7],
@@ -270,6 +282,13 @@ impl Group {
         if !(1..=99).contains(&self.machines) {
             return Some("A machine group has 1 to 99 machines");
         }
+        if self.units.len() > self.machines as usize
+            || !(self.units.iter()).all(|unit| !unit.id.is_nil() && text(&unit.name, 60))
+        {
+            return Some(
+                "Up to as many machines as the group has have a name of up to 60 characters",
+            );
+        }
         if self
             .hours
             .iter()
@@ -321,6 +340,12 @@ impl PutGroups {
         }
         if let Some(problem) = self.groups.iter().find_map(Group::problem) {
             return Some(problem);
+        }
+        let units: Vec<_> = self.groups.iter().flat_map(|group| &group.units).collect();
+        let ids: HashSet<_> = units.iter().map(|unit| unit.id).collect();
+        let names: HashSet<_> = units.iter().map(|unit| unit.name.to_lowercase()).collect();
+        if ids.len() < units.len() || names.len() < units.len() {
+            return Some("Two machines have the same name");
         }
         let (mut ids, mut names, mut services) = (HashSet::new(), HashSet::new(), HashSet::new());
         for group in &self.groups {
@@ -571,7 +596,7 @@ struct StepsView {
     #[serde(with = "uuid::serde::hyphenated")]
     order_id: Uuid,
     revision: u32,
-    steps: Vec<Step>,
+    steps: Vec<machines::SeenStep>,
 }
 
 impl StepInput {
@@ -878,11 +903,29 @@ async fn steps(
     headers: HeaderMap,
 ) -> Reply<Json<StepsView>> {
     let scope = structure::require(&app, &headers, READ)?;
-    let (revision, steps) = structure::within(steps_of(&app, &headers, scope, order)).await?;
+    structure::within(async {
+        let (revision, steps) = steps_of(&app, &headers, scope, order).await?;
+        steps_view(&app, scope, order, revision, steps).await
+    })
+    .await
+}
+
+async fn steps_view(
+    app: &App,
+    scope: Scope,
+    order: Uuid,
+    revision: u32,
+    steps: Vec<Step>,
+) -> Reply<Json<StepsView>> {
+    let seen = machines::read(app, scope, &[order.to_string()]).await?;
+    let steps = steps.into_iter().map(|step| machines::SeenStep {
+        machine: seen.spent(order, step.input.id),
+        step,
+    });
     Ok(Json(StepsView {
         order_id: order,
         revision,
-        steps,
+        steps: steps.collect(),
     }))
 }
 
@@ -953,11 +996,7 @@ async fn store_steps(
     };
     let key = step_key(by.scope, order)?;
     write(&app.workload.steps, key, expected, &saved).await?;
-    Ok(Json(StepsView {
-        order_id: order,
-        revision: saved.revision,
-        steps: saved.steps,
-    }))
+    steps_view(app, by.scope, order, saved.revision, saved.steps).await
 }
 
 /// Changes a step that is reported. The first report saves the steps the calculation has;
@@ -976,11 +1015,7 @@ async fn change_step(
     if change(found)? {
         return store_steps(app, by, order, revision, steps).await;
     }
-    Ok(Json(StepsView {
-        order_id: order,
-        revision,
-        steps,
-    }))
+    steps_view(app, by.scope, order, revision, steps).await
 }
 
 /// Reports a step as done, or takes that back.
@@ -1098,6 +1133,9 @@ pub(crate) struct GroupLoad {
     /// Machines that stand still now; their hours are missing.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     standstills: Vec<Standstill>,
+    /// The machines by name, and what they do now.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    units: Vec<machines::UnitView>,
     /// One per week; the first counts from today on.
     pub(crate) weeks: Vec<Load>,
 }
@@ -1216,6 +1254,9 @@ pub(crate) struct StepView {
     /// The hours still to do, once it began or some pieces are finished.
     #[serde(skip_serializing_if = "Option::is_none")]
     open_hours: Option<Decimal>,
+    /// The time of the machines on it, once one reported.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    machine: Option<machines::Spent>,
 }
 
 impl StepView {
@@ -1300,6 +1341,7 @@ async fn read_with(
         let mut facts = Facts {
             standstills: standstill::read(app, scope, today).await?,
             starts: changes.starts,
+            seen: machines::read(app, scope, &ids).await?,
             ..Facts::default()
         };
         for own in assembly::built(app, scope, &ids).await? {
@@ -1338,6 +1380,8 @@ struct Facts {
     standstills: HashMap<String, Vec<Standstill>>,
     /// The steps that somebody tries on another day.
     starts: Starts,
+    /// What the machines reported.
+    seen: machines::Seen,
 }
 
 /// Places every job and adds its hours to the weeks.
@@ -1426,9 +1470,11 @@ fn weigh(
                 Work::Machine { hours, .. } if !planned.done => Some(hours),
                 _ => None,
             };
+            let machine = facts.seen.spent(job.id, step.input.id);
             let view = step_view(step, built, (effort, open), placed);
             views.push(StepView {
                 impossible,
+                machine,
                 ..view?
             });
         }
@@ -1516,6 +1562,7 @@ fn weigh(
                 id: group.id,
                 name: group.name.clone(),
                 machines: group.machines,
+                units: facts.seen.units(group),
                 standstills: (facts.standstills.remove(&group.id.to_string()))
                     .unwrap_or_default()
                     .into_iter()
@@ -1605,6 +1652,7 @@ fn step_view(
         built,
         total_hours: hours(total),
         open_hours: hours(open),
+        machine: None,
     };
     if let Some(placed) = placed {
         view.from = Some(placed.from.to_string());

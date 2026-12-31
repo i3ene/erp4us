@@ -41,6 +41,7 @@ TEXTS = {
         "opening": "Anfangsbestand",
         "machines": {"milling": "Fräsen 5-Achs", "turning": "Drehen", "assembly": "Montage",
                      "commissioning": "Inbetriebnahme"},
+        "units": {"milling": "Fräsmaschine 1", "turning": "Drehmaschine 1"},
         "maintenance": "Wartung",
         "outside": "Härten beim Dienstleister",
         "parts": {
@@ -95,6 +96,7 @@ TEXTS = {
         "opening": "Opening stock",
         "machines": {"milling": "5-axis milling", "turning": "Turning", "assembly": "Assembly",
                      "commissioning": "Commissioning"},
+        "units": {"milling": "Milling machine 1", "turning": "Lathe 1"},
         "maintenance": "Maintenance",
         "outside": "Hardening by a supplier",
         "parts": {
@@ -547,6 +549,8 @@ class Functions:
         manufacturing.call("PUT", path, {"expected_revision": 0, "gap_days": 2, "groups": [
             {"id": ids[key], "name": words[key], "machines": machines, "hours": [hours] * 4 + ["6", "0", "0"],
              **({"services": [services[key]]} if key in services else {}),
+             **({"units": [{"id": self.uuid("machine", key), "name": self.text["units"][key]}]}
+                if key in self.text["units"] else {}),
              **({"exceptions": [{"from": self.history.day(9), "through": self.history.day(10), "hours": "0",
                                  "reason": self.text["maintenance"]}]} if key == "milling" else {})}
             for key, (machines, hours) in MACHINES.items()]})
@@ -561,6 +565,15 @@ class Functions:
                                    {"expected_revision": 0, "steps": steps})
             elif key == "shafts":
                 step = self.uuid("cost", f"{key}-turning")
+                # The lathe reported itself: set up, then three days of running.
+                for index, (kind, day, start, end, pieces) in enumerate((
+                        ("setup", -3, "05:00", "06:30", {}), ("run", -3, "06:30", "14:00", {"good": 34, "scrap": 2}),
+                        ("run", -2, "05:00", "13:00", {"good": 38}), ("run", -1, "05:00", "12:00", {"good": 36}))):
+                    report = self.uuid("machine-report", str(index))
+                    manufacturing.call("PUT", f"/v1/manufacturing/machine-reports/{report}", {
+                        "machine_id": self.uuid("machine", "turning"), "kind": kind,
+                        "from": f"{self.history.day(day)}T{start}:00Z", "to": f"{self.history.day(day)}T{end}:00Z",
+                        "step": {"order_id": order, "step_id": step}, **pieces})
                 manufacturing.call("PUT", f"/v1/manufacturing/workload/orders/{order}/steps/{step}/done", {"done": True})
         # The assembly of the running project is behind it.
         project = self.history.counts["project_order"]

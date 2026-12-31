@@ -4,7 +4,7 @@
 //! overflow, unit conflict, missing revision or cycle is an error, never a truncated or
 //! approximate result.
 use super::model::{BomDoc, Key, UNIT, pieces, times, whole};
-use crate::bom::versions::Requirement;
+use crate::bom::{ArticleVersion, versions::Requirement};
 use nabs_values::{Quantity, UnitCode};
 use serde::Serialize;
 use std::collections::{BTreeMap, btree_map::Entry};
@@ -62,6 +62,9 @@ pub(crate) struct TreeNode {
 pub(crate) struct Total {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) requirement: Option<Requirement>,
+    /// Of a component: the lowest version of the article that fits.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) accepts: Option<ArticleVersion>,
     pub(crate) sku: String,
     pub(crate) name: String,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -79,6 +82,9 @@ pub(crate) struct Total {
     pub(crate) supplier: Option<&'static str>,
 }
 
+/// The name of a component, how much of it, and the lowest version that fits.
+type Material = (String, Quantity, Option<ArticleVersion>);
+
 pub(crate) struct Exploded {
     pub(crate) tree: Vec<TreeNode>,
     pub(crate) materials: Vec<Total>,
@@ -93,7 +99,7 @@ struct Walk<'a> {
     edges: usize,
     depth: usize,
     path: Vec<Key>,
-    materials: BTreeMap<(String, Option<Requirement>), (String, Quantity)>,
+    materials: BTreeMap<(String, Option<Requirement>), Material>,
     /// The unit each component is used in; one article has one.
     units: BTreeMap<String, UnitCode>,
     assemblies: BTreeMap<(Key, Option<Requirement>), (String, u64)>,
@@ -122,8 +128,9 @@ pub(crate) fn explode(
         materials: walk
             .materials
             .into_iter()
-            .map(|((sku, requirement), (name, quantity))| Total {
+            .map(|((sku, requirement), (name, quantity, accepts))| Total {
                 requirement,
+                accepts,
                 sku,
                 name,
                 revision: None,
@@ -139,6 +146,7 @@ pub(crate) fn explode(
             .into_iter()
             .map(|(((sku, revision), requirement), (name, quantity))| Total {
                 requirement,
+                accepts: None,
                 sku,
                 name,
                 revision: Some(revision),
@@ -250,7 +258,7 @@ impl Walk<'_> {
                     let key = (line.sku.clone(), line.requirement);
                     match self.materials.entry(key) {
                         Entry::Vacant(slot) => {
-                            slot.insert((line.name.clone(), total));
+                            slot.insert((line.name.clone(), total, line.accepts.clone()));
                         }
                         Entry::Occupied(mut slot) => {
                             let sum = &mut slot.get_mut().1;
@@ -359,17 +367,27 @@ mod tests {
             "kind": "exact", "version_id": uuid::Uuid::from_u128(17)
         }))
         .unwrap();
-        recipes
+        let line = &mut recipes
             .get_mut(&("FRAME".into(), "A".into()))
             .unwrap()
-            .lines[0]
-            .requirement = Some(requirement);
+            .lines[0];
+        line.requirement = Some(requirement);
+        line.accepts = Some(ArticleVersion {
+            version_id: uuid::Uuid::from_u128(17),
+            label: "v2.0".into(),
+        });
         let root = &recipes[&("MACHINE-A".into(), "A".into())];
         let result = explode(&recipes, root, 1, None).unwrap();
         assert_eq!(
             totals(&result.materials),
             [("M8", "20"), ("M8", "16"), ("MOTOR", "2")]
         );
+        // A part with a new version keeps its number.
+        let versions = result.materials.iter().map(|total| &total.accepts);
+        let labels: Vec<_> = versions
+            .map(|own| own.as_ref().map(|own| own.label.as_str()))
+            .collect();
+        assert_eq!(labels, [None, Some("v2.0"), None]);
         assert_eq!(result.materials[1].requirement, Some(requirement));
         assert_eq!(result.tree[2].children[0].requirement, Some(requirement));
     }

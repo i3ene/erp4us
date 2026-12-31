@@ -82,6 +82,7 @@ async fn serve(database: Database) -> io::Result<()> {
     let settings = settings::collection(&database);
     let workload = workload::Records::new(&database);
     assembly.ensure_indexes().await.map_err(storage_failure)?;
+    workload.ensure_indexes().await.map_err(storage_failure)?;
     structure::store::ensure_indexes(&boms)
         .await
         .map_err(storage_failure)?;
