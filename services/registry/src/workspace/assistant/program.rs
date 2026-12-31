@@ -939,6 +939,19 @@ mod tests {
     }
 
     #[test]
+    fn a_proposal_sends_only_to_tools_a_program_has() {
+        for kind in KINDS {
+            let purpose = Proposable(kind).describe().purpose;
+            let own = Proposable(kind).offer().2["properties"].clone();
+            let words = purpose.split(|sign: char| !(sign.is_ascii_lowercase() || sign == '_'));
+            for tool in words.filter(|word| word.contains('_') && !word.starts_with("propose_")) {
+                let offered = crate::workspace::assistant::external::OFFERED.contains(&tool);
+                assert!(offered || own.get(tool).is_some(), "{tool} in: {purpose}");
+            }
+        }
+    }
+
+    #[test]
     fn every_command_is_described_and_accepts_what_it_describes() {
         // The UI shows only the commands of the contract.
         let contract = include_str!("../../../../../contracts/openapi/registry-v1.yaml");
