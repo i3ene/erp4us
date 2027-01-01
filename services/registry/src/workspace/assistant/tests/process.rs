@@ -650,6 +650,30 @@ async fn the_model_phrases_free_questions_with_the_same_tools_and_cites_what_it_
     }
     assert_eq!(paths(&owner), [DIRECTORY, AVAILABILITY]);
 
+    // The customer's own number finds the order as well.
+    let model = scripted(vec![
+        tool(
+            "sales_order_by_number",
+            &json!({"order_number": "BE-4500/12"}),
+        ),
+        done("It is order SO-00000042."),
+    ])
+    .await;
+    let gateway = Gateway::start_with_config(
+        &PROCESS,
+        config(&owner, Some(setup.model(model.addr))),
+        None,
+    )
+    .await;
+    let (_, body) = gateway
+        .ask("The customer asks about their number BE-4500/12, what is it?")
+        .await;
+    assert_eq!(body["answer"], "It is order SO-00000042.", "{body}");
+    assert_eq!(
+        paths(&owner).last().unwrap(),
+        "/v1/sales/order-directory/combined?customer_reference=BE-4500%2F12"
+    );
+
     // A model cannot invent the order a later tool reads.
     let invented = || {
         tool(
