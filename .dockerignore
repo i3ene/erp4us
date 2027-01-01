@@ -6,6 +6,7 @@
 !third-party/nkeys-compat/src/**
 !crates/*/Cargo.toml
 !crates/*/src/**
+!crates/*/holidays/*.json
 !services/master-data/Cargo.toml
 !services/master-data/src/**
 # The synthetic seed ships in the Master Data image for `nabsctl demo-data`.
