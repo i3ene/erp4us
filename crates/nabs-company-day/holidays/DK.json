@@ -1,0 +1,12 @@
+{
+  "days": [
+    { "name": "Nytårsdag", "day": "01-01" },
+    { "name": "Skærtorsdag", "easter": -3 },
+    { "name": "Langfredag", "easter": -2 },
+    { "name": "Anden påskedag", "easter": 1 },
+    { "name": "Kristi himmelfartsdag", "easter": 39 },
+    { "name": "Anden pinsedag", "easter": 50 },
+    { "name": "Juledag", "day": "12-25" },
+    { "name": "Anden juledag", "day": "12-26" }
+  ]
+}

@@ -1,0 +1,42 @@
+{
+  "regions": {
+    "BB": "Brandenburg",
+    "BE": "Berlin",
+    "BW": "Baden-Württemberg",
+    "BY": "Bayern",
+    "HB": "Bremen",
+    "HE": "Hessen",
+    "HH": "Hamburg",
+    "MV": "Mecklenburg-Vorpommern",
+    "NI": "Niedersachsen",
+    "NW": "Nordrhein-Westfalen",
+    "RP": "Rheinland-Pfalz",
+    "SH": "Schleswig-Holstein",
+    "SL": "Saarland",
+    "SN": "Sachsen",
+    "ST": "Sachsen-Anhalt",
+    "TH": "Thüringen"
+  },
+  "days": [
+    { "name": "Neujahr", "day": "01-01" },
+    { "name": "Heilige Drei Könige", "day": "01-06", "regions": ["BW", "BY", "ST"] },
+    { "name": "Frauentag", "day": "03-08", "regions": ["BE", "MV"] },
+    { "name": "Karfreitag", "easter": -2 },
+    { "name": "Ostersonntag", "easter": 0, "regions": ["BB"] },
+    { "name": "Ostermontag", "easter": 1 },
+    { "name": "Tag der Arbeit", "day": "05-01" },
+    { "name": "Christi Himmelfahrt", "easter": 39 },
+    { "name": "Pfingstsonntag", "easter": 49, "regions": ["BB"] },
+    { "name": "Pfingstmontag", "easter": 50 },
+    { "name": "Fronleichnam", "easter": 60, "regions": ["BW", "BY", "HE", "NW", "RP", "SL"] },
+    { "name": "75. Jahrestag des 17. Juni 1953", "dates": ["2028-06-17"], "regions": ["BE"] },
+    { "name": "Mariä Himmelfahrt", "day": "08-15", "regions": ["SL"] },
+    { "name": "Weltkindertag", "day": "09-20", "regions": ["TH"] },
+    { "name": "Tag der Deutschen Einheit", "day": "10-03" },
+    { "name": "Reformationstag", "day": "10-31", "regions": ["BB", "HB", "HH", "MV", "NI", "SH", "SN", "ST", "TH"] },
+    { "name": "Allerheiligen", "day": "11-01", "regions": ["BW", "BY", "NW", "RP", "SL"] },
+    { "name": "Buß- und Bettag", "first": { "weekday": "wednesday", "from": "11-16" }, "regions": ["SN"] },
+    { "name": "1. Weihnachtstag", "day": "12-25" },
+    { "name": "2. Weihnachtstag", "day": "12-26" }
+  ]
+}

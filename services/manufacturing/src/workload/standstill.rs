@@ -1,6 +1,6 @@
 //! A machine stands still: reported by the person who sees it, with the day it probably runs
 //! again. Its hours are missing until then, and longer as long as nobody says that it runs.
-use super::{Company, changed, date, invalid, now, reporter, saved_groups, text};
+use super::{Calendar, Company, Plant, changed, date, invalid, now, reporter, saved_groups, text};
 use crate::{
     App,
     structure::{self, Api, Reply},
@@ -95,13 +95,18 @@ impl Standstill {
 }
 
 impl Put {
-    fn checked(self, today: Date, machines: u32) -> Result<(u32, Date, Date, Self), &'static str> {
+    fn checked(
+        self,
+        today: Date,
+        machines: u32,
+        calendar: &Calendar,
+    ) -> Result<(u32, Date, Date, Self), &'static str> {
         let day = |own: &Option<String>, usual: Date| match own {
             Some(own) => date(own).ok_or("A day must be a date"),
             None => Ok(usual),
         };
         let since = day(&self.since, today)?;
-        let until = day(&self.until, super::schedule::next_working_day(today))?;
+        let until = day(&self.until, calendar.next_working_day(today))?;
         let ended = day(&self.ended, today)?;
         if !(1..=machines).contains(&self.machines) {
             return Err("The group does not have so many machines");
@@ -155,13 +160,15 @@ pub(super) async fn put(
     let by = reporter(&app, request.headers())?;
     let put: Put = structure::body(request).await?;
     structure::within(async {
-        let plant = saved_groups(&app, by.scope).await?;
-        let machines = plant
-            .and_then(|saved| saved.plant.groups.into_iter().find(|own| own.id == group))
+        let plant =
+            (saved_groups(&app, by.scope).await?).map_or_else(Plant::default, |own| own.plant);
+        let machines = (plant.groups.iter().find(|own| own.id == group))
             .map(|own| own.machines)
             .ok_or_else(|| Api::not_found("There is no such machine group"))?;
         let today = nabs_company_day::today();
-        let (machines, since, until, put) = put.checked(today, machines).map_err(invalid)?;
+        let (machines, since, until, put) = put
+            .checked(today, machines, &plant.holidays.calendar(today))
+            .map_err(invalid)?;
         let company = Company::new(by.scope);
         let saved = Saved {
             key: format!("{}/{}/{id}", company.tenant_id, company.organization_id),
@@ -228,7 +235,7 @@ mod tests {
         let check = |body: serde_json::Value| {
             serde_json::from_value::<Put>(body)
                 .unwrap()
-                .checked(day("2027-01-08"), 2)
+                .checked(day("2027-01-08"), 2, &Calendar::default())
                 .map(|(machines, since, until, _)| (machines, since.to_string(), until.to_string()))
         };
         // Friday: probably it runs again on Monday.

@@ -1,7 +1,7 @@
 //! When people work: a company names its shifts once, and a machine group says on which days it
 //! works in which of them. Its hours follow from that, and a machine that stands still at night
 //! costs nothing where nobody would have worked. Who works in which shift is not planned here.
-use super::{Exception, Group, Plant, date, decimal, text};
+use super::{Calendar, Exception, Group, Plant, date, decimal, text};
 use nabs_values::Decimal;
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
@@ -158,9 +158,9 @@ struct Span {
 }
 
 /// The shifts a group works in on this day; `None` where only its hours are known.
-fn spans(group: &Group, shifts: &[Shift], day: Date) -> Option<Vec<Span>> {
+fn spans(group: &Group, shifts: &[Shift], calendar: &Calendar, day: Date) -> Option<Vec<Span>> {
     let index = |day: Date| usize::from(day.weekday().number_days_from_monday());
-    let closed = |day: Date| group.hours[index(day)].units() == 0;
+    let closed = |day: Date| calendar.closed(day) || group.hours[index(day)].units() == 0;
     // The same exception as `Capacity::open` takes.
     let other = group.exceptions.iter().rev().find(|own| {
         let Some((from, through)) = date(&own.from).zip(date(&own.through)) else {
@@ -175,6 +175,7 @@ fn spans(group: &Group, shifts: &[Shift], day: Date) -> Option<Vec<Span>> {
     });
     let ids = match other {
         Some(own) => own.shifts.as_ref()?,
+        None if calendar.closed(day) => return group.shifts.as_ref().map(|_| Vec::new()),
         None => &group.shifts.as_ref()?[index(day)],
     };
     let midnight = day.midnight();
@@ -207,6 +208,7 @@ fn wall(at: OffsetDateTime) -> PrimitiveDateTime {
 pub(super) fn lost(
     group: &Group,
     shifts: &[Shift],
+    calendar: &Calendar,
     (from, to): (OffsetDateTime, Option<OffsetDateTime>),
     today: Date,
 ) -> Vec<(Date, i64)> {
@@ -220,7 +222,7 @@ pub(super) fn lost(
             let shared = |start: PrimitiveDateTime, end: PrimitiveDateTime| {
                 (to.map_or(end, |to| to.min(end)) - from.max(start)).whole_seconds()
             };
-            let seconds = match spans(group, shifts, day) {
+            let seconds = match spans(group, shifts, calendar, day) {
                 Some(spans) => (spans.iter())
                     .map(|own| shared(own.from, own.to).clamp(0, own.seconds))
                     .sum(),
@@ -237,11 +239,16 @@ pub(super) fn lost(
 }
 
 /// The day whose shift this moment belongs to: at 1:30 in a night shift, the evening before.
-pub(super) fn day(group: &Group, shifts: &[Shift], at: OffsetDateTime) -> Date {
+pub(super) fn day(
+    group: &Group,
+    shifts: &[Shift],
+    calendar: &Calendar,
+    at: OffsetDateTime,
+) -> Date {
     let at = wall(at);
     let before = at.date() - Duration::DAY;
     let within = |day| {
-        spans(group, shifts, day)
+        spans(group, shifts, calendar, day)
             .is_some_and(|spans| spans.iter().any(|own| (own.from..own.to).contains(&at)))
     };
     if at.time() != Time::MIDNIGHT && !within(at.date()) && within(before) {
@@ -359,6 +366,7 @@ mod tests {
         lost(
             &plant.groups[0],
             &plant.shifts,
+            &plant.holidays.calendar(day(5)),
             (at(from), to.map(at)),
             day(5),
         )
@@ -397,6 +405,12 @@ mod tests {
         // A whole shift is not longer than its hours, and nobody works on Sunday.
         assert_eq!(missing(&own, "05T05:00", Some("05T14:00")), [(5, 7.5)]);
         assert_eq!(missing(&own, "03T05:00", Some("04T07:00")), [(4, 1.0)]);
+        // Nor on a holiday.
+        let mut own = own;
+        own.holidays = serde_json::from_value(json!({"closed": [
+            {"name": "Holiday", "from": "2027-01-04", "through": "2027-01-04"}]}))
+        .unwrap();
+        assert_eq!(missing(&own, "04T10:12", Some("05T07:00")), [(5, 1.0)]);
     }
 
     #[test]
@@ -428,7 +442,8 @@ mod tests {
         let own = settled(&weekdays(&[NIGHT]), &json!([]));
         assert_eq!(missing(&own, "05T01:00", Some("05T03:00")), [(4, 2.0)]);
         assert_eq!(missing(&own, "02T01:00", Some("02T03:00")), [(1, 2.0)]);
-        let of = |time| super::day(&own.groups[0], &own.shifts, at(time)).day();
+        let of =
+            |time| super::day(&own.groups[0], &own.shifts, &Calendar::default(), at(time)).day();
         assert_eq!([of("05T01:30"), of("05T07:00"), of("05T23:00")], [4, 5, 5]);
     }
 

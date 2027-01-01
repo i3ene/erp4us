@@ -1,0 +1,16 @@
+{
+  "days": [
+    { "name": "Nowy Rok", "day": "01-01" },
+    { "name": "Święto Trzech Króli", "day": "01-06" },
+    { "name": "Poniedziałek Wielkanocny", "easter": 1 },
+    { "name": "Święto Pracy", "day": "05-01" },
+    { "name": "Święto Konstytucji 3 Maja", "day": "05-03" },
+    { "name": "Boże Ciało", "easter": 60 },
+    { "name": "Wniebowzięcie NMP", "day": "08-15" },
+    { "name": "Wszystkich Świętych", "day": "11-01" },
+    { "name": "Święto Niepodległości", "day": "11-11" },
+    { "name": "Wigilia Bożego Narodzenia", "day": "12-24" },
+    { "name": "Boże Narodzenie", "day": "12-25" },
+    { "name": "Drugi dzień Bożego Narodzenia", "day": "12-26" }
+  ]
+}

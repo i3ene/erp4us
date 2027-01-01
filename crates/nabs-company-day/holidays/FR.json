@@ -1,0 +1,21 @@
+{
+  "regions": {
+    "57": "Moselle",
+    "6AE": "Alsace"
+  },
+  "days": [
+    { "name": "Jour de l'an", "day": "01-01" },
+    { "name": "Vendredi saint", "easter": -2, "regions": ["57", "6AE"] },
+    { "name": "Lundi de Pâques", "easter": 1 },
+    { "name": "Fête du Travail", "day": "05-01" },
+    { "name": "Victoire 1945", "day": "05-08" },
+    { "name": "Ascension", "easter": 39 },
+    { "name": "Lundi de Pentecôte", "easter": 50 },
+    { "name": "Fête nationale", "day": "07-14" },
+    { "name": "Assomption", "day": "08-15" },
+    { "name": "Toussaint", "day": "11-01" },
+    { "name": "Armistice 1918", "day": "11-11" },
+    { "name": "Noël", "day": "12-25" },
+    { "name": "Saint-Étienne", "day": "12-26", "regions": ["57", "6AE"] }
+  ]
+}

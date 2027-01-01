@@ -552,7 +552,7 @@ class Functions:
         words, ids = self.text["machines"], {key: self.uuid("machine-group", key) for key in MACHINES}
         services = dict(zip(("assembly", "commissioning"), self.services))
         shift = {key: self.uuid("shift", key) for key in SHIFTS}
-        plan = {"expected_revision": 0, "gap_days": 2, "shifts": [
+        plan = {"expected_revision": 0, "gap_days": 2, "holidays": {"calendar": "DE-BW"}, "shifts": [
             {"id": shift[key], "name": self.text["shifts"][key], "from": start, "to": end, "break_minutes": 30}
             for key, (start, end) in SHIFTS.items()], "groups": [
             {"id": ids[key], "name": words[key], "machines": machines, "hours": [hours] * 4 + ["6", "0", "0"],
@@ -563,8 +563,13 @@ class Functions:
              **({"exceptions": [{"from": self.history.day(9), "through": self.history.day(10), "hours": "0",
                                  "reason": self.text["maintenance"]}]} if key == "milling" else {})}
             for key, (machines, hours) in MACHINES.items()]}
-        if manufacturing.call("PUT", path, plan, expect=(200, 422))[0] == 422:
-            # Older images know hours only.
+        status = manufacturing.call("PUT", path, plan, expect=(200, 422))[0]
+        if status == 422:
+            # Older images know no holidays.
+            del plan["holidays"]
+            status = manufacturing.call("PUT", path, plan, expect=(200, 422))[0]
+        if status == 422:
+            # Even older ones know hours only.
             del plan["shifts"]
             for group in plan["groups"]:
                 group.pop("shifts", None)

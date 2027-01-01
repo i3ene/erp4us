@@ -1,0 +1,14 @@
+{
+  "days": [
+    { "name": "Nieuwjaar / Nouvel An", "day": "01-01" },
+    { "name": "Paasmaandag / Lundi de Pâques", "easter": 1 },
+    { "name": "Dag van de Arbeid / Fête du Travail", "day": "05-01" },
+    { "name": "O.L.H. Hemelvaart / Ascension", "easter": 39 },
+    { "name": "Pinkstermaandag / Lundi de Pentecôte", "easter": 50 },
+    { "name": "Nationale feestdag / Fête nationale", "day": "07-21" },
+    { "name": "O.L.V. Hemelvaart / Assomption", "day": "08-15" },
+    { "name": "Allerheiligen / Toussaint", "day": "11-01" },
+    { "name": "Wapenstilstand / Armistice", "day": "11-11" },
+    { "name": "Kerstmis / Noël", "day": "12-25" }
+  ]
+}
