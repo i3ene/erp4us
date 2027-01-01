@@ -16,7 +16,7 @@ events.
 
 - `?order_number=SO-00000042` – exact match; 0 or 1 rows.
 - Otherwise list with at most one filter (`order_id`, `customer_id`, `customer_code`, `sku`,
-  `for_instance_id`),
+  `delivery_note_number`, `customer_reference`, `for_instance_id`),
   `limit` 1–50 (default 25), and `after` = the previous `next_after` (opaque cursor).
 - Late orders come first on every list: confirmed, past their delivery date and goods still to
   ship (`late: true`), earliest delivery date first; then all other orders by ID. Paging keeps
