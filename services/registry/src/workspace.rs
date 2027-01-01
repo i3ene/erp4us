@@ -414,6 +414,7 @@ impl Grants {
             Catalog::Reorder,
             Catalog::StockPurchase,
             Catalog::QuotationMail,
+            Catalog::OrderMail,
             Catalog::InvoiceMail,
             Catalog::PurchaseOrderMail,
             Catalog::AssemblyOrder,

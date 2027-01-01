@@ -27,6 +27,39 @@ pub(super) const SHAPES: &[Shape] = &[
     ("angebot ", " an den kunden schicken", Language::German),
 ];
 
+pub(super) const ORDER_SHAPES: &[Shape] = &[
+    (
+        "send order confirmation ",
+        " to the customer",
+        Language::English,
+    ),
+    (
+        "send the order confirmation for ",
+        " to the customer",
+        Language::English,
+    ),
+    (
+        "sende auftragsbestätigung ",
+        " an den kunden",
+        Language::German,
+    ),
+    (
+        "sende die auftragsbestätigung zu ",
+        " an den kunden",
+        Language::German,
+    ),
+    (
+        "auftragsbestätigung ",
+        " an den kunden senden",
+        Language::German,
+    ),
+    (
+        "auftragsbestätigung ",
+        " an den kunden schicken",
+        Language::German,
+    ),
+];
+
 pub(super) const INVOICE_SHAPES: &[Shape] = &[
     ("send invoice ", " to the customer", Language::English),
     ("email invoice ", " to the customer", Language::English),
@@ -453,6 +486,87 @@ pub(super) async fn prepare(run: &mut Run<'_>, number: &str) -> Result<(), Statu
             "to": to,
             "subject": subject,
             "text": body,
+        }),
+    });
+    Ok(())
+}
+
+/// The confirmation of an order, with the words of the order's page.
+pub(super) async fn prepare_order(run: &mut Run<'_>, number: &str) -> Result<(), StatusCode> {
+    let Some(order) = super::actions::order_entry(run, number).await? else {
+        return Ok(());
+    };
+    let uuid = |record: &Value| {
+        text(&record["id"])
+            .and_then(|id| Uuid::try_parse(id).ok())
+            .ok_or(StatusCode::SERVICE_UNAVAILABLE)
+    };
+    let id = uuid(&order)?;
+    match text(&order["status"]) {
+        Some("draft") => {
+            run.say(
+                format!("Order {number} is still a draft; confirm it before sending it."),
+                format!("Auftrag {number} ist noch ein Entwurf; bitte zuerst bestätigen."),
+            );
+            return Ok(());
+        }
+        Some("cancelled") => {
+            run.say(
+                format!("Order {number} is cancelled."),
+                format!("Auftrag {number} ist storniert."),
+            );
+            return Ok(());
+        }
+        _ => {}
+    }
+    let customer = &order["customer"];
+    let customer_id = uuid(customer)?;
+    let Some((name, code, to, language)) = recipient(run, customer_id, customer).await? else {
+        return Ok(());
+    };
+    let (subject, body) = if language == "de" {
+        (
+            format!("Auftragsbestätigung {number}"),
+            format!(
+                "Guten Tag,\n\nvielen Dank für Ihren Auftrag. Anbei erhalten Sie unsere Auftragsbestätigung {number} für {name}.\n\nBei Fragen melden Sie sich gerne.\n\nMit freundlichen Grüßen\n"
+            ),
+        )
+    } else {
+        (
+            format!("Order confirmation {number}"),
+            format!(
+                "Hello,\n\nthank you for your order. Please find attached our order confirmation {number} for {name}.\n\nDo not hesitate to contact us with any questions.\n\nKind regards\n"
+            ),
+        )
+    };
+    run.say(
+        format!(
+            "Send the confirmation of order {number} as a PDF to {name} ({code}) at {to}. Subject: {subject}."
+        ),
+        format!(
+            "Auftragsbestätigung {number} als PDF an {name} ({code}) senden: {to}. Betreff: {subject}."
+        ),
+    );
+    let reference = json!({"kind": "sales-order", "id": id});
+    run.prepared = Some(Prepared {
+        kind: Kind::SalesOrderMail,
+        path: "/v1/documents/mail/outbound".into(),
+        body: json!({
+            "command_id": Uuid::new_v4(),
+            "to": [to],
+            "subject": subject,
+            "text": body,
+            "attachments": [reference],
+            "about": reference,
+        }),
+        summary: String::new(),
+        details: json!({
+            "sales_order": {"id": id, "order_number": number},
+            "customer": {"id": customer_id, "code": code, "name": name},
+            "to": to,
+            "subject": subject,
+            "text": body,
+            "files": [format!("{number}.pdf")],
         }),
     });
     Ok(())
