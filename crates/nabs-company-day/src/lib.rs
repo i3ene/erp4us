@@ -1,4 +1,6 @@
 //! Which day it is for a company: papers and reminders go by its clocks, not by UTC.
+pub mod holidays;
+
 use jiff::{Timestamp, tz::TimeZone};
 use time::{Date, OffsetDateTime, UtcOffset};
 

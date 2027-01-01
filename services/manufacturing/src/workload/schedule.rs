@@ -6,6 +6,8 @@ use std::collections::BTreeMap;
 use time::{Date, Duration, Weekday};
 use uuid::Uuid;
 
+use super::holidays::Calendar;
+
 /// Nothing is planned further ahead, in days.
 const HORIZON: i64 = 730;
 
@@ -21,11 +23,23 @@ pub(crate) struct Capacity {
     pub standing: Vec<(Date, Date, i64)>,
     /// The hours that single machines stood still on a day, in hundredths.
     pub stopped: Vec<(Date, i64)>,
+    /// The days the whole company is closed.
+    pub calendar: Calendar,
+}
+
+/// The machine groups, and the days on which nobody works.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Plan {
+    pub groups: BTreeMap<Uuid, Capacity>,
+    pub calendar: Calendar,
 }
 
 impl Capacity {
-    /// The usual hours of one machine on the weekday.
+    /// The usual hours of one machine on the weekday, none on a holiday.
     fn usual(&self, day: Date) -> i64 {
+        if self.calendar.closed(day) {
+            return 0;
+        }
         self.week[usize::from(day.weekday().number_days_from_monday())]
     }
 
@@ -49,7 +63,7 @@ impl Capacity {
     }
 
     /// The hours of one machine on this day. Other hours from Wednesday to Tuesday leave a closed
-    /// weekend closed; other hours for the Saturday alone open it.
+    /// weekend and the holidays closed; other hours for the Saturday alone open it.
     fn open(&self, day: Date) -> i64 {
         let usual = self.usual(day);
         (self.exceptions.iter().rev())
@@ -123,53 +137,50 @@ pub(crate) struct Placement {
     pub impossible: bool,
 }
 
-fn weekend(day: Date) -> bool {
-    matches!(day.weekday(), Weekday::Saturday | Weekday::Sunday)
-}
-
-/// The next working day.
-pub(crate) fn next_working_day(day: Date) -> Date {
-    working_days(day, 1)
-}
-
-/// The working days between two days, neither of them counted.
-pub(crate) fn working_days_between(from: Date, to: Date) -> u32 {
-    let mut count = 0;
-    let mut day = next_working_day(from);
-    while day < to {
-        count += 1;
-        day = next_working_day(day);
+/// The working days: Monday to Friday without the holidays.
+impl Calendar {
+    fn free(&self, day: Date) -> bool {
+        matches!(day.weekday(), Weekday::Saturday | Weekday::Sunday) || self.closed(day)
     }
-    count
-}
 
-/// The working day `count` working days after (or, below zero, before) a day.
-fn working_days(mut day: Date, count: i64) -> Date {
-    let step = Duration::days(count.signum());
-    for _ in 0..count.abs() {
-        day += step;
-        while weekend(day) {
-            day += step;
+    pub(crate) fn next_working_day(&self, day: Date) -> Date {
+        self.working_days(day, 1)
+    }
+
+    /// The working days between two days, neither of them counted.
+    pub(crate) fn working_days_between(&self, from: Date, to: Date) -> u32 {
+        let mut count = 0;
+        let mut day = self.next_working_day(from);
+        while day < to {
+            count += 1;
+            day = self.next_working_day(day);
         }
+        count
     }
-    day
+
+    /// The working day `count` working days after (or, below zero, before) a day.
+    fn working_days(&self, mut day: Date, count: i64) -> Date {
+        let step = Duration::days(count.signum());
+        for _ in 0..count.abs() {
+            day += step;
+            while self.free(day) {
+                day += step;
+            }
+        }
+        day
+    }
 }
 
 impl Work {
     /// The days from `start` on, or up to it, that the work takes if nothing else is there.
-    fn place(
-        &self,
-        groups: &BTreeMap<Uuid, Capacity>,
-        start: Date,
-        backwards: bool,
-    ) -> Option<Placed> {
-        self.place_between(groups, start, backwards, None)
+    fn place(&self, plan: &Plan, start: Date, backwards: bool) -> Option<Placed> {
+        self.place_between(plan, start, backwards, None)
     }
 
     /// The same in the hours that others leave free, which it then takes.
     fn place_between(
         &self,
-        groups: &BTreeMap<Uuid, Capacity>,
+        plan: &Plan,
         start: Date,
         backwards: bool,
         mut others: Option<&mut Taken>,
@@ -180,14 +191,16 @@ impl Work {
             Self::Open => return None,
             Self::External { days } => {
                 let mut day = start;
-                while weekend(day) {
+                while plan.calendar.free(day) {
                     day += step;
                 }
-                let end = working_days(day, (days - 1) * step.whole_days());
+                let end = plan
+                    .calendar
+                    .working_days(day, (days - 1) * step.whole_days());
                 taken.extend([(day, 0), (end, 0)]);
             }
             Self::Machine { group, hours } => {
-                let capacity = groups.get(group)?;
+                let capacity = plan.groups.get(group)?;
                 let (mut left, mut day) = (*hours, start);
                 for _ in 0..HORIZON {
                     let others = others.as_ref().and_then(|own| own.get(&(*group, day)));
@@ -234,17 +247,12 @@ impl Step {
 
     /// Where a step falls that began: work outside is away since that day and comes back today
     /// at the earliest, a machine goes on today. It waits for no other step.
-    fn goes_on(
-        &self,
-        groups: &BTreeMap<Uuid, Capacity>,
-        begun: Date,
-        today: Date,
-    ) -> Option<Placed> {
+    fn goes_on(&self, plan: &Plan, begun: Date, today: Date) -> Option<Placed> {
         let since = match self.work {
             Work::External { .. } => begun,
             _ => today,
         };
-        let placed = self.work.place(groups, since, false)?;
+        let placed = self.work.place(plan, since, false)?;
         Some(Placed {
             from: begun,
             to: placed.to.max(today),
@@ -258,7 +266,7 @@ impl Step {
 /// a delivery date, starts today instead. `gap` working days are kept free between two steps while
 /// there is time; what is already tight goes straight on to the next machine.
 pub(crate) fn place(
-    groups: &BTreeMap<Uuid, Capacity>,
+    plan: &Plan,
     steps: &[Step],
     due: Option<Date>,
     today: Date,
@@ -266,7 +274,7 @@ pub(crate) fn place(
 ) -> Placement {
     let mut latest = vec![None; steps.len()];
     if let Some(due) = due {
-        let mut end = working_days(due, -1);
+        let mut end = plan.calendar.working_days(due, -1);
         for (index, step) in steps
             .iter()
             .enumerate()
@@ -277,13 +285,13 @@ pub(crate) fn place(
             let from = match step.begun.or(step.start) {
                 Some(start) => start,
                 None if end < today => today,
-                None => match step.work.place(groups, end, true) {
+                None => match step.work.place(plan, end, true) {
                     Some(placed) => placed.from,
                     None => today,
                 },
             };
             latest[index] = Some(from);
-            end = working_days(from, -1 - gap);
+            end = plan.calendar.working_days(from, -1 - gap);
         }
     }
     let mut placement = Placement::default();
@@ -295,11 +303,11 @@ pub(crate) fn place(
         }
         let start = step.start.or(latest).unwrap_or(today).max(earliest);
         let placed = match step.begun {
-            Some(begun) => step.goes_on(groups, begun, today),
-            None => step.work.place(groups, start, false),
+            Some(begun) => step.goes_on(plan, begun, today),
+            None => step.work.place(plan, start, false),
         };
         if let Some(placed) = &placed {
-            earliest = earliest.max(next_working_day(placed.to));
+            earliest = earliest.max(plan.calendar.next_working_day(placed.to));
             placement.ready = placement.ready.max(Some(placed.to));
         } else {
             placement.impossible = true;
@@ -331,7 +339,7 @@ pub(crate) struct Queued {
 /// others leave free. The quotations follow at the end, each by itself, so that none of them moves
 /// an order. `None` without a step to place.
 pub(crate) fn queue(
-    groups: &BTreeMap<Uuid, Capacity>,
+    plan: &Plan,
     orders: &[Waiting<'_>],
     quotations: &[Waiting<'_>],
     today: Date,
@@ -349,7 +357,7 @@ pub(crate) fn queue(
     for order in &turn {
         for (index, step) in orders[*order].steps.iter().enumerate() {
             if step.counts() && step.begun.is_some() && matches!(step.work, Work::Machine { .. }) {
-                let placed = (step.work).place_between(groups, today, false, Some(&mut taken));
+                let placed = (step.work).place_between(plan, today, false, Some(&mut taken));
                 going.insert((*order, index), placed);
             }
         }
@@ -362,15 +370,15 @@ pub(crate) fn queue(
                 let start = step.start.unwrap_or(today).max(earliest);
                 let (alone, placed) = match (step.begun, &step.work) {
                     (Some(_), Work::Machine { .. }) => {
-                        (step.work.place(groups, today, false)?, going(index)?)
+                        (step.work.place(plan, today, false)?, going(index)?)
                     }
                     (Some(begun), _) => {
-                        let placed = step.goes_on(groups, begun, today)?;
+                        let placed = step.goes_on(plan, begun, today)?;
                         (placed.clone(), placed)
                     }
                     _ => (
-                        step.work.place(groups, start, false)?,
-                        (step.work).place_between(groups, start, false, Some(taken))?,
+                        step.work.place(plan, start, false)?,
+                        (step.work).place_between(plan, start, false, Some(taken))?,
                     ),
                 };
                 let waits = (placed.to - alone.to).whole_days();
@@ -379,7 +387,7 @@ pub(crate) fn queue(
                 {
                     longest = (waits, Some(group));
                 }
-                earliest = earliest.max(next_working_day(placed.to));
+                earliest = earliest.max(plan.calendar.next_working_day(placed.to));
                 ready = ready.max(Some(placed.to));
             }
             Some(Queued {
@@ -411,18 +419,23 @@ mod tests {
         Date::from_calendar_date(2027, Month::January, day).unwrap()
     }
 
-    fn groups() -> BTreeMap<Uuid, Capacity> {
+    fn groups() -> Plan {
         let group = |machines, exceptions| Capacity {
             machines,
             week: [800, 800, 800, 800, 600, 0, 0],
             exceptions,
             standing: Vec::new(),
             stopped: Vec::new(),
+            calendar: Calendar::default(),
         };
-        BTreeMap::from([
+        let groups = BTreeMap::from([
             (MILL, group(2, vec![(day(12), day(13), 0)])),
             (LATHE, group(1, Vec::new())),
-        ])
+        ]);
+        Plan {
+            groups,
+            calendar: Calendar::default(),
+        }
     }
 
     fn step(group: Uuid, hours: i64) -> Step {
@@ -442,7 +455,7 @@ mod tests {
 
     #[test]
     fn a_group_has_the_hours_of_all_its_machines_without_the_days_it_is_closed() {
-        let mill = &groups()[&MILL];
+        let mill = &groups().groups[&MILL];
         assert_eq!(mill.between(day(4), day(10)), 2 * 3800);
         assert_eq!(mill.between(day(11), day(17)), 2 * 2200);
         assert_eq!(monday(day(17)), day(11));
@@ -450,7 +463,7 @@ mod tests {
 
     #[test]
     fn other_hours_leave_a_closed_weekend_closed_unless_they_are_for_it_alone() {
-        let mut lathe = groups()[&LATHE].clone();
+        let mut lathe = groups().groups[&LATHE].clone();
         lathe.exceptions = vec![(day(6), day(12), 500)];
         // Wednesday to Tuesday with five hours: five working days of them.
         assert_eq!(lathe.between(day(6), day(12)), 5 * 500);
@@ -459,11 +472,30 @@ mod tests {
     }
 
     #[test]
+    fn a_holiday_is_closed_unless_the_group_works_on_it() {
+        let mut plan = groups();
+        plan.calendar = Calendar::of(&[day(6), day(8)]);
+        let lathe = plan.groups.get_mut(&LATHE).unwrap();
+        lathe.calendar = plan.calendar.clone();
+        assert_eq!(lathe.between(day(4), day(10)), 3 * 800);
+        // Longer hours all week leave it closed; other hours for the day alone open it.
+        lathe.exceptions = vec![(day(4), day(8), 1000)];
+        assert_eq!(lathe.between(day(4), day(10)), 3 * 1000);
+        lathe.exceptions.push((day(6), day(6), 400));
+        assert_eq!(lathe.between(day(4), day(10)), 3 * 1000 + 400);
+        // It is no working day: due on the 11th, the last step ends on Thursday the 7th.
+        lathe.exceptions.clear();
+        let placement = place(&plan, &[step(LATHE, 1600)], Some(day(11)), day(4), 0);
+        assert_eq!(span(&placement), [Some((5, 7))]);
+        assert_eq!(plan.calendar.working_days_between(day(5), day(12)), 2);
+    }
+
+    #[test]
     fn the_days_to_spare_leave_out_the_weekend() {
         let friday = day(8);
-        assert_eq!(working_days_between(friday, day(11)), 0);
-        assert_eq!(working_days_between(friday, day(13)), 2);
-        assert_eq!(working_days_between(friday, friday), 0);
+        assert_eq!(Calendar::default().working_days_between(friday, day(11)), 0);
+        assert_eq!(Calendar::default().working_days_between(friday, day(13)), 2);
+        assert_eq!(Calendar::default().working_days_between(friday, friday), 0);
     }
 
     #[test]
@@ -518,7 +550,7 @@ mod tests {
 
     #[test]
     fn a_machine_that_stands_takes_its_hours_along() {
-        let mut mill = groups()[&MILL].clone();
+        let mut mill = groups().groups[&MILL].clone();
         mill.standing = vec![(day(4), day(5), 1)];
         assert_eq!(mill.between(day(4), day(8)), 2 * 3800 - 1600);
         // The other machine goes on; with both standing nobody works.
@@ -529,7 +561,7 @@ mod tests {
 
     #[test]
     fn a_standstill_of_an_hour_takes_an_hour() {
-        let mut mill = groups()[&MILL].clone();
+        let mut mill = groups().groups[&MILL].clone();
         mill.stopped = vec![(day(4), 122)];
         assert_eq!(mill.between(day(4), day(4)), 1600 - 122);
         assert_eq!(mill.machine(day(4)), 800);
@@ -631,14 +663,14 @@ mod tests {
             placement.steps[0].as_ref().unwrap().hours,
             BTreeMap::from([(day(11), 900)])
         );
-        assert_eq!(groups()[&MILL].worked(day(7), day(11)), 1400);
-        assert_eq!(groups()[&MILL].worked(day(11), day(11)), 0);
+        assert_eq!(groups().groups[&MILL].worked(day(7), day(11)), 1400);
+        assert_eq!(groups().groups[&MILL].worked(day(11), day(11)), 0);
     }
 
     #[test]
     fn a_group_without_hours_is_named_and_unknown_work_takes_no_time() {
         let mut none = groups();
-        none.get_mut(&MILL).unwrap().week = [0; 7];
+        none.groups.get_mut(&MILL).unwrap().week = [0; 7];
         let open = Step {
             work: Work::Open,
             start: None,

@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Not Another Business System — Manufacturing planning
-  version: 1.25.0
+  version: 1.26.0
   description: Gross planning against stored, revisioned manufacturing structures; BOM authoring with multi-level explosion and where-used navigation; BOM import from CAD or PDM systems as drafts; measured planning definitions and run release; and assembly orders that build a Sales order line from its released BOM. Manufacturing posts no stock itself; Inventory books assembly orders and measured runs.
 security:
   - AccessToken: []
@@ -923,6 +923,7 @@ paths:
                 shifts: { type: array, maxItems: 10, description: 'Replaces all shifts, none with an empty list; absent leaves them as they are.', items: { $ref: '#/components/schemas/Shift' } }
                 groups: { type: array, maxItems: 50, items: { $ref: '#/components/schemas/MachineGroup' } }
                 gap_days: { $ref: '#/components/schemas/GapDays' }
+                holidays: { $ref: '#/components/schemas/Holidays', description: 'Absent leaves them as they are, an empty object takes them away.' }
       responses:
         '200': { $ref: '#/components/responses/MachineGroups' }
         '400': { $ref: '#/components/responses/StructureProblem' }
@@ -932,6 +933,29 @@ paths:
         '415': { description: Expected application/json }
         '422': { $ref: '#/components/responses/StructureProblem' }
         '503': { description: Machine groups unavailable }
+  /v1/manufacturing/holiday-calendars:
+    parameters:
+      - $ref: '#/components/parameters/Tenant'
+      - $ref: '#/components/parameters/Organization'
+    get:
+      operationId: getHolidayCalendars
+      description: >
+        Requires manufacturing.workload.read or manufacturing.settings.write. The countries whose public holidays are
+        known, with their regions and the days of the next twelve months. A calendar is the code of the country, or of
+        the country and one of its regions, such as DE-BW; the country alone has only the days of the whole country.
+      responses:
+        '200':
+          description: The countries
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [countries]
+                properties:
+                  countries: { type: array, items: { $ref: '#/components/schemas/HolidayCountry' } }
+        '401': { description: Missing or invalid access token }
+        '403': { description: Missing permission }
   /v1/manufacturing/machine-groups/{group}/standstills/{id}:
     put:
       operationId: putMachineStandstill
@@ -1697,6 +1721,7 @@ components:
               shifts: { type: array, maxItems: 10, description: Absent when the company names none., items: { $ref: '#/components/schemas/Shift' } }
               groups: { type: array, maxItems: 50, items: { $ref: '#/components/schemas/MachineGroup' } }
               gap_days: { $ref: '#/components/schemas/GapDays' }
+              holidays: { $ref: '#/components/schemas/Holidays', description: Absent when the company names none. }
               updated_at: { type: string, format: date-time }
               updated_by: { type: string, format: uuid }
     OrderSteps:
@@ -1797,6 +1822,52 @@ components:
       type: string
       pattern: '^([01]\d|2[0-3]):[0-5]\d$'
       description: By the clocks of the company.
+    Holidays:
+      type: object
+      additionalProperties: false
+      description: >
+        The days the whole company is closed. No machine group works on them and they are no working days; a group that
+        works on one all the same has other hours for that day alone.
+      properties:
+        calendar: { type: string, pattern: '^[A-Z]{2}(-[A-Z0-9]{1,3})?$', example: DE-BW, description: 'The public holidays by country and region, see getHolidayCalendars; absent for none.' }
+        closed:
+          type: array
+          maxItems: 50
+          description: Its own days, such as the company holidays.
+          items:
+            type: object
+            additionalProperties: false
+            required: [name, from, through]
+            properties:
+              name: { type: string, minLength: 1, maxLength: 60 }
+              from: { type: string, format: date }
+              through: { type: string, format: date }
+    HolidayCountry:
+      type: object
+      additionalProperties: false
+      required: [code, days]
+      properties:
+        code: { type: string, pattern: '^[A-Z]{2}$' }
+        regions:
+          type: array
+          description: Absent where the whole country has the same days.
+          items:
+            type: object
+            additionalProperties: false
+            required: [code, name]
+            properties:
+              code: { type: string }
+              name: { type: string }
+        days:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [day, name]
+            properties:
+              day: { type: string, format: date }
+              name: { type: string, description: As people there call it. }
+              regions: { type: array, description: Only there; absent where the whole country has it., items: { type: string } }
     ShiftIds:
       type: array
       maxItems: 10
@@ -2051,6 +2122,17 @@ components:
             properties:
               start: { type: string, format: date, description: Its Monday. }
               number: { type: integer, minimum: 1, maximum: 53 }
+              holidays:
+                type: array
+                maxItems: 7
+                description: The days of it on which the company is closed; absent without any.
+                items:
+                  type: object
+                  additionalProperties: false
+                  required: [day, name]
+                  properties:
+                    day: { type: string, format: date }
+                    name: { type: string }
         shifts: { type: array, maxItems: 10, description: The shifts of the company; absent when it names none., items: { $ref: '#/components/schemas/Shift' } }
         groups:
           type: array

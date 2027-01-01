@@ -132,8 +132,8 @@ fn workload_spec() -> Spec {
         description: "How full the machine groups are per week: the hours they have, the hours \
                       the customer orders need and the hours open quotations would need on top. \
                       Over 100 percent the group is overbooked. Answers where it gets tight, \
-                      which week still has room, in which shifts a group works and which machines \
-                      stand still."
+                      which week still has room, in which shifts a group works, which machines stand \
+                      still and on which holidays the company is closed."
             .into(),
         permission: workload::READ.into(),
         kind: "machine_group".into(),
@@ -157,6 +157,7 @@ fn workload_spec() -> Spec {
             Column::new("quotations", "Hours for quotations", ColumnType::Quantity),
             Column::new("shifts", "Shifts", ColumnType::Text),
             Column::new("standing", "Standing still", ColumnType::Text),
+            Column::new("closed", "Company closed", ColumnType::Text),
             Column::new("percent", "Orders in percent", ColumnType::Number),
             Column::new(
                 "percent_with_quotations",
@@ -631,6 +632,7 @@ fn machine_weeks(load: &Workload, group: Option<&str>) -> Vec<Map<String, Value>
                     "quotations": hours(&load.quotations),
                     "shifts": (Some(&week.start) == now).then_some(own.works.as_ref()).flatten(),
                     "standing": (Some(&week.start) == now).then(|| own.standing()).flatten(),
+                    "closed": week.closed(),
                     "percent": load.percent,
                     "percent_with_quotations": load.percent_with_quotations,
                 }))

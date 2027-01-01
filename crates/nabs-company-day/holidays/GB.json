@@ -1,0 +1,23 @@
+{
+  "regions": {
+    "ENG": "England",
+    "NIR": "Northern Ireland",
+    "SCT": "Scotland",
+    "WLS": "Wales"
+  },
+  "days": [
+    { "name": "New Year's Day", "day": "01-01", "weekend": "next" },
+    { "name": "2 January", "day": "01-02", "regions": ["SCT"], "weekend": "next" },
+    { "name": "St Patrick's Day", "day": "03-17", "regions": ["NIR"], "weekend": "next" },
+    { "name": "Good Friday", "easter": -2 },
+    { "name": "Easter Monday", "easter": 1, "regions": ["ENG", "NIR", "WLS"] },
+    { "name": "Early May bank holiday", "first": { "weekday": "monday", "from": "05-01" } },
+    { "name": "Spring bank holiday", "first": { "weekday": "monday", "from": "05-25" } },
+    { "name": "Battle of the Boyne", "day": "07-12", "regions": ["NIR"], "weekend": "next" },
+    { "name": "Summer bank holiday", "first": { "weekday": "monday", "from": "08-01" }, "regions": ["SCT"] },
+    { "name": "Summer bank holiday", "first": { "weekday": "monday", "from": "08-25" }, "regions": ["ENG", "NIR", "WLS"] },
+    { "name": "St Andrew's Day", "day": "11-30", "regions": ["SCT"], "weekend": "next" },
+    { "name": "Christmas Day", "day": "12-25", "weekend": "next" },
+    { "name": "Boxing Day", "day": "12-26", "weekend": "next" }
+  ]
+}

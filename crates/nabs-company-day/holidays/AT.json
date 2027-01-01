@@ -1,0 +1,17 @@
+{
+  "days": [
+    { "name": "Neujahr", "day": "01-01" },
+    { "name": "Heilige Drei Könige", "day": "01-06" },
+    { "name": "Ostermontag", "easter": 1 },
+    { "name": "Staatsfeiertag", "day": "05-01" },
+    { "name": "Christi Himmelfahrt", "easter": 39 },
+    { "name": "Pfingstmontag", "easter": 50 },
+    { "name": "Fronleichnam", "easter": 60 },
+    { "name": "Mariä Himmelfahrt", "day": "08-15" },
+    { "name": "Nationalfeiertag", "day": "10-26" },
+    { "name": "Allerheiligen", "day": "11-01" },
+    { "name": "Mariä Empfängnis", "day": "12-08" },
+    { "name": "Christtag", "day": "12-25" },
+    { "name": "Stefanitag", "day": "12-26" }
+  ]
+}

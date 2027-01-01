@@ -1,0 +1,15 @@
+{
+  "days": [
+    { "name": "Neijoerschdag / Jour de l'an", "day": "01-01" },
+    { "name": "Ouschterméindeg / Lundi de Pâques", "easter": 1 },
+    { "name": "Dag vun der Aarbecht / Fête du Travail", "day": "05-01" },
+    { "name": "Europadag / Journée de l'Europe", "day": "05-09" },
+    { "name": "Christi Himmelfaart / Ascension", "easter": 39 },
+    { "name": "Péngschtméindeg / Lundi de Pentecôte", "easter": 50 },
+    { "name": "Nationalfeierdag / Fête nationale", "day": "06-23" },
+    { "name": "Léiffrawëschdag / Assomption", "day": "08-15" },
+    { "name": "Allerhellgen / Toussaint", "day": "11-01" },
+    { "name": "Chrëschtdag / Noël", "day": "12-25" },
+    { "name": "Stiefesdag / Saint-Étienne", "day": "12-26" }
+  ]
+}

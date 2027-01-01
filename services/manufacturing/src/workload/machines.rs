@@ -3,7 +3,8 @@
 //! It is the time of the machine, not of a person, so nobody's working time changes and one
 //! access can report for a whole workshop. Planning stays with the machine groups.
 use super::{
-    Company, Group, Plant, Step, change_step, changed, invalid, now, reporter, saved_groups,
+    Calendar, Company, Group, Plant, Step, change_step, changed, invalid, now, reporter,
+    saved_groups,
     shifts::{self, Shift},
     steps_of, text,
 };
@@ -189,12 +190,18 @@ impl Seen {
 
     /// What standing still took from the group, in hundredths of an hour: one entry for each
     /// machine and day.
-    pub(super) fn stopped(&self, group: &Group, shifts: &[Shift], today: Date) -> Vec<(Date, i64)> {
+    pub(super) fn stopped(
+        &self,
+        group: &Group,
+        shifts: &[Shift],
+        calendar: &Calendar,
+        today: Date,
+    ) -> Vec<(Date, i64)> {
         let mut lost = Vec::new();
         for stood in (group.units.iter()).filter_map(|unit| self.stood.get(&unit.id)) {
             let mut days: BTreeMap<Date, i64> = BTreeMap::new();
             for own in stood {
-                for (day, seconds) in shifts::lost(group, shifts, *own, today) {
+                for (day, seconds) in shifts::lost(group, shifts, calendar, *own, today) {
                     *days.entry(day).or_insert(0) += seconds;
                 }
             }
@@ -497,7 +504,10 @@ async fn begin(app: &App, headers: &HeaderMap, by: &NamedScope, own: &Put, step:
             .find(|group| group.units.iter().any(|unit| unit.id == machine))
             .map_or_else(
                 || nabs_company_day::day(at),
-                |group| shifts::day(group, &plant.shifts, at),
+                |group| {
+                    let calendar = plant.holidays.calendar(nabs_company_day::day(at));
+                    shifts::day(group, &plant.shifts, &calendar, at)
+                },
             )
     });
     let at = (step.order_id, step.step_id);

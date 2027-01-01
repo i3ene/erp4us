@@ -6,6 +6,7 @@
 //! orders finished needs no report: its hours are not open any more. The dates are worked out on
 //! every read; delivery dates stay with Sales.
 mod assembled;
+mod holidays;
 mod machines;
 mod relief;
 mod schedule;
@@ -28,6 +29,7 @@ use axum::{
     routing::{get, post, put},
 };
 use futures_util::TryStreamExt;
+use holidays::{Calendar, Holidays};
 use mongodb::{
     Collection, Database,
     bson::{DateTime, doc},
@@ -38,7 +40,7 @@ use nabs_owner_http::{
     hyper_transport::{JsonResponseError, Peer, check_no_store_json_response},
 };
 use nabs_values::Decimal;
-use schedule::{Capacity, Placed, Queued, Step as Planned, Waiting, Work, monday, place};
+use schedule::{Capacity, Placed, Plan, Queued, Step as Planned, Waiting, Work, monday, place};
 use serde::{Deserialize, Deserializer, Serialize, de::Error as _};
 use shifts::Shift;
 use standstill::Standstill;
@@ -87,6 +89,7 @@ pub(crate) fn routes() -> Router<App> {
             "/v1/manufacturing/machine-groups/{group}/standstills/{id}",
             put(standstill::put),
         )
+        .route("/v1/manufacturing/holiday-calendars", get(holidays::list))
         .route("/v1/manufacturing/machine-reports", get(machines::list))
         .route("/v1/manufacturing/machine-reports/{id}", put(machines::put))
         .route("/v1/manufacturing/workload", get(workload))
@@ -254,6 +257,9 @@ struct Plant {
     groups: Vec<Group>,
     /// Working days between two steps: moving, waiting, checking.
     gap_days: u32,
+    /// The days the whole company is closed.
+    #[serde(default, skip_serializing_if = "Holidays::none")]
+    holidays: Holidays,
 }
 
 impl Default for Plant {
@@ -262,6 +268,7 @@ impl Default for Plant {
             shifts: Vec::new(),
             groups: Vec::new(),
             gap_days: 2,
+            holidays: Holidays::default(),
         }
     }
 }
@@ -296,6 +303,8 @@ struct PutGroups {
     shifts: Option<Vec<Shift>>,
     groups: Vec<Group>,
     gap_days: u32,
+    /// The same for the days the company is closed.
+    holidays: Option<Holidays>,
 }
 
 /// A number as people and programs write it: "2.50" is "2.5".
@@ -392,6 +401,7 @@ impl Group {
     fn capacity(
         &self,
         shifts: &[Shift],
+        calendar: &Calendar,
         standing: &[Standstill],
         seen: &machines::Seen,
         today: Date,
@@ -414,7 +424,8 @@ impl Group {
             standing: (standing.iter())
                 .filter_map(|own| own.span(today))
                 .collect(),
-            stopped: seen.stopped(self, shifts, today),
+            stopped: seen.stopped(self, shifts, calendar, today),
+            calendar: calendar.clone(),
         })
     }
 }
@@ -426,6 +437,9 @@ impl PutGroups {
         }
         if self.gap_days > 20 {
             return Some("At most 20 working days pass between two steps");
+        }
+        if let Some(problem) = self.holidays.as_ref().and_then(Holidays::problem) {
+            return Some(problem);
         }
         if let Some(problem) = self.groups.iter().find_map(Group::problem) {
             return Some(problem);
@@ -510,17 +524,26 @@ async fn save_groups(State(app): State<App>, request: Request) -> Reply<Json<Pla
         return Err(invalid(problem));
     }
     structure::within(async {
-        let shifts = match put.shifts {
-            Some(shifts) => shifts,
-            None => match saved_groups(&app, scope).await? {
-                Some(saved) if saved.revision != put.expected_revision => return Err(changed()),
-                saved => saved.map(|own| own.plant.shifts).unwrap_or_default(),
-            },
+        let (shifts, holidays) = match (put.shifts, put.holidays) {
+            (Some(shifts), Some(holidays)) => (shifts, holidays),
+            (shifts, holidays) => {
+                let known = match saved_groups(&app, scope).await? {
+                    Some(saved) if saved.revision != put.expected_revision => {
+                        return Err(changed());
+                    }
+                    saved => saved.map_or_else(Plant::default, |own| own.plant),
+                };
+                (
+                    shifts.unwrap_or(known.shifts),
+                    holidays.unwrap_or(known.holidays),
+                )
+            }
         };
         let mut plant = Plant {
             shifts,
             groups: put.groups,
             gap_days: put.gap_days,
+            holidays,
         };
         plant.settle().map_err(invalid)?;
         let saved = SavedGroups {
@@ -1227,6 +1250,19 @@ pub(crate) struct Week {
     /// Its Monday.
     pub(crate) start: String,
     pub(crate) number: u8,
+    /// The days of it on which the company is closed.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(crate) holidays: Vec<holidays::Free>,
+}
+
+impl Week {
+    /// "2027-01-06 Heilige Drei Könige", for the assistant.
+    pub(crate) fn closed(&self) -> Option<String> {
+        let days: Vec<_> = (self.holidays.iter())
+            .map(|own| format!("{} {}", own.day, own.name))
+            .collect();
+        (!days.is_empty()).then(|| days.join(", "))
+    }
 }
 
 #[derive(Serialize)]
@@ -1524,16 +1560,18 @@ fn weigh(
     let mondays: Vec<Date> = (0..weeks)
         .map(|week| monday(today) + time::Duration::weeks(i64::from(week)))
         .collect();
+    let calendar = plant.holidays.calendar(today);
     let groups = (plant.groups.iter())
         .map(|group| {
             let standing = facts.standstills.get(&group.id.to_string());
             let standing = standing.map_or(&[][..], Vec::as_slice);
             Some((
                 group.id,
-                group.capacity(&plant.shifts, standing, &facts.seen, today)?,
+                group.capacity(&plant.shifts, &calendar, standing, &facts.seen, today)?,
             ))
         })
         .collect::<Option<BTreeMap<_, _>>>()?;
+    let plan = Plan { groups, calendar };
     let mut loads: HashMap<(Kind, Uuid, Date), i64> = HashMap::new();
     let mut jobs = Vec::new();
     // The hours of each job by machine group and week.
@@ -1578,10 +1616,10 @@ fn weigh(
             .map(|step| step.input.progress(whole, &built))
             .collect();
         let planned: Vec<Planned> = (steps.iter().zip(&efforts).zip(&progress))
-            .map(|((step, effort), built)| step.planned(*effort, *built, &groups, today))
+            .map(|((step, effort), built)| step.planned(*effort, *built, &plan.groups, today))
             .collect();
         let due = job.delivery_date.as_deref().and_then(date);
-        let placement = place(&groups, &planned, due, today, i64::from(plant.gap_days));
+        let placement = place(&plan, &planned, due, today, i64::from(plant.gap_days));
         let mut views = Vec::with_capacity(steps.len());
         let mut own = HashMap::new();
         let steps = steps.into_iter().zip(progress).zip(efforts);
@@ -1636,7 +1674,7 @@ fn weigh(
             assembly_orders: built.into_iter().map(AssemblyView::from).collect(),
         });
     }
-    let queued = line_up(&groups, &jobs, &plans, today);
+    let queued = line_up(&plan, &jobs, &plans, today);
     for ((job, own), (_, due)) in jobs.iter_mut().zip(&queued).zip(&plans) {
         let Some(own) = own else { continue };
         let ready = own.ready.to_string();
@@ -1646,11 +1684,12 @@ fn weigh(
             job.ready = Some(ready);
         }
         if job.kind == Kind::Order && !job.late {
-            job.spare_days = due.map(|due| schedule::working_days_between(own.ready, due));
+            job.spare_days = due.map(|due| plan.calendar.working_days_between(own.ready, due));
         }
     }
     let capacity = |group: &Uuid, week: Date| {
-        (groups.get(group)).map(|own| own.between(week.max(today), week + time::Duration::days(6)))
+        (plan.groups.get(group))
+            .map(|own| own.between(week.max(today), week + time::Duration::days(6)))
     };
     let hours = |kind, group, week| loads.get(&(kind, group, week)).copied().unwrap_or(0);
     let load = |group: &Group, week: Date| {
@@ -1714,6 +1753,7 @@ fn weigh(
             .map(|week| Week {
                 start: week.to_string(),
                 number: week.iso_week(),
+                holidays: (plan.calendar).between(*week, *week + time::Duration::days(6)),
             })
             .collect(),
         shifts: plant.shifts.clone(),
@@ -1732,7 +1772,7 @@ fn in_queue(job: &JobView) -> bool {
 /// The day each job is ready behind the others: the orders whose steps a person saved, and the
 /// quotations after them. The calculation of any other order is only a guess at its steps.
 fn line_up(
-    groups: &BTreeMap<Uuid, Capacity>,
+    plan: &Plan,
     jobs: &[JobView],
     plans: &[(Vec<Planned>, Option<Date>)],
     today: Date,
@@ -1745,7 +1785,7 @@ fn line_up(
     };
     let (orders, waiting) = pick(&in_queue);
     let (quotations, offered) = pick(&|job| job.kind == Kind::Quotation && !in_queue(job));
-    let (waiting, offered) = schedule::queue(groups, &waiting, &offered, today);
+    let (waiting, offered) = schedule::queue(plan, &waiting, &offered, today);
     let mut queued = vec![None; jobs.len()];
     let found = (orders.into_iter().zip(waiting)).chain(quotations.into_iter().zip(offered));
     for (index, own) in found {

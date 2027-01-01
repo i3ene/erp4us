@@ -1,0 +1,17 @@
+{
+  "days": [
+    { "name": "Nový rok", "day": "01-01" },
+    { "name": "Velký pátek", "easter": -2 },
+    { "name": "Velikonoční pondělí", "easter": 1 },
+    { "name": "Svátek práce", "day": "05-01" },
+    { "name": "Den vítězství", "day": "05-08" },
+    { "name": "Den slovanských věrozvěstů Cyrila a Metoděje", "day": "07-05" },
+    { "name": "Den upálení mistra Jana Husa", "day": "07-06" },
+    { "name": "Den české státnosti", "day": "09-28" },
+    { "name": "Den vzniku samostatného československého státu", "day": "10-28" },
+    { "name": "Den boje za svobodu a demokracii", "day": "11-17" },
+    { "name": "Štědrý den", "day": "12-24" },
+    { "name": "1. svátek vánoční", "day": "12-25" },
+    { "name": "2. svátek vánoční", "day": "12-26" }
+  ]
+}
