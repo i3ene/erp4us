@@ -9,6 +9,7 @@
 //! Procurement.
 use super::{
     actions::{Kind, Prepared, Shape},
+    amount,
     process::{Language, Run, text},
     tools::{Outcome, Tool},
 };
@@ -153,6 +154,31 @@ fn chase_template(language: &str, number: &str, due: Option<&str>) -> (String, S
             format!("Delivery date for our purchase order {number}"),
             format!(
                 "Hello,\n\nour purchase order {number}{due} has not fully arrived yet. Please let us know when we can expect the delivery.\n\nKind regards\n"
+            ),
+        )
+    }
+}
+
+/// The mail about an invoice that should have been paid, in the words the page for it uses.
+fn reminder_template(language: &str, number: &str, balance: &Value) -> (String, String) {
+    let due = text(&balance["due_date"]).unwrap_or("?");
+    if language == "de" {
+        let (due, open) = (
+            super::process::de_date(due),
+            amount::of_value(&balance["remaining"], Language::German),
+        );
+        (
+            format!("Zahlungserinnerung zur Rechnung {number}"),
+            format!(
+                "Guten Tag,\n\nunsere Rechnung {number} war am {due} fällig. Offen sind noch {open}. Die Rechnung finden Sie anbei.\n\nBitte überweisen Sie den offenen Betrag. Falls sich Ihre Zahlung mit dieser Mail überschneidet, ist nichts weiter zu tun.\n\nBei Fragen melden Sie sich gerne.\n\nMit freundlichen Grüßen\n"
+            ),
+        )
+    } else {
+        let open = amount::of_value(&balance["remaining"], Language::English);
+        (
+            format!("Payment reminder for invoice {number}"),
+            format!(
+                "Hello,\n\nour invoice {number} was due on {due}. {open} is still open. Please find the invoice attached.\n\nPlease transfer the open amount. If you have already paid, there is nothing more to do.\n\nDo not hesitate to contact us with any questions.\n\nKind regards\n"
             ),
         )
     }
@@ -326,12 +352,23 @@ pub(super) async fn prepare_invoice(run: &mut Run<'_>, number: &str) -> Result<(
             .ok_or(StatusCode::SERVICE_UNAVAILABLE)
     };
     let invoice_id = id(&invoice)?;
+    let balance = super::numbered::balance(run, &invoice_id.to_string()).await?;
+    if balance["status"] == "cancelled" {
+        run.say(
+            format!("Invoice {number} is cancelled."),
+            format!("Rechnung {number} ist storniert."),
+        );
+        return Ok(());
+    }
+    let overdue = balance["status"] == "overdue";
     let customer = &invoice["customer"];
     let customer_id = id(customer)?;
     let Some((name, code, to, language)) = recipient(run, customer_id, customer).await? else {
         return Ok(());
     };
-    let (subject, body) = if language == "de" {
+    let (subject, body) = if overdue {
+        reminder_template(&language, number, &balance)
+    } else if language == "de" {
         (
             format!("Rechnung {number}"),
             format!(
@@ -349,16 +386,18 @@ pub(super) async fn prepare_invoice(run: &mut Run<'_>, number: &str) -> Result<(
     let reference = json!({"kind":"sales-invoice","id":invoice_id});
     let mut attachments = vec![reference.clone()];
     let mut files = vec![format!("{number}.pdf")];
-    // Like the mail a person writes from the invoice: with the e-invoice whenever there is one.
-    let e_invoice = run
-        .owners
-        .offers(
-            Tool::InvoiceByNumber.owner(),
-            &format!("/v1/sales/invoices/{invoice_id}/xml"),
-            run.scope,
-            run.bearer,
-        )
-        .await;
+    // Like the mail a person writes from the invoice: with the e-invoice whenever there is one,
+    // but not with a reminder; the customer books it only once.
+    let e_invoice = !overdue
+        && run
+            .owners
+            .offers(
+                Tool::InvoiceByNumber.owner(),
+                &format!("/v1/sales/invoices/{invoice_id}/xml"),
+                run.scope,
+                run.bearer,
+            )
+            .await;
     if e_invoice {
         attachments.push(json!({"kind":"sales-invoice","id":invoice_id,"print":"xml"}));
         files.push(format!("{number}.xml"));

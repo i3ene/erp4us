@@ -188,6 +188,27 @@ fn read(seen: &super::support::Seen) -> (u16, Value) {
                 "customer":{"id":CUSTOMER_ID}
             }),
         ),
+        "/v1/sales/invoices/by-number/INV-00000013" => (
+            200,
+            json!({
+                "id":"00000000-0000-4000-8000-000000000102","invoice_number":"INV-00000013",
+                "customer":{"id":CUSTOMER_ID}
+            }),
+        ),
+        "/v1/sales/invoices/by-number/INV-00000014" => (
+            200,
+            json!({
+                "id":"00000000-0000-4000-8000-000000000103","invoice_number":"INV-00000014",
+                "customer":{"id":CUSTOMER_ID}
+            }),
+        ),
+        "/v1/sales/invoices/00000000-0000-4000-8000-000000000102/payments" => {
+            (200, json!({"item": {"status": "open"}, "payments": []}))
+        }
+        "/v1/sales/invoices/00000000-0000-4000-8000-000000000103/payments" => (
+            200,
+            json!({"item": {"status": "cancelled"}, "payments": []}),
+        ),
         "/v1/sales/quotations?quotation_number=SQ-00000012&limit=1" => (
             200,
             json!({"items": [{"id": QUOTATION_ID, "revision": 4, "status": "accepted",
@@ -1604,16 +1625,16 @@ async fn a_lone_invoice_or_serial_number_opens_its_record() {
 async fn invoice_mail_requires_confirmation_for_the_resolved_customer() {
     let owner = owners(Arc::default()).await;
     let gateway = Gateway::start_with_config(&WRITERS, config(&owner, None), None).await;
-    let (_, body) = gateway.ask("Rechnung 12 an den Kunden senden").await;
+    let (_, body) = gateway.ask("Rechnung 13 an den Kunden senden").await;
     let proposal = &body["proposal"];
     assert_eq!(proposal["command"], "invoice_mail", "{body}");
     let request = &proposal["request"]["body"];
     assert_eq!(request["to"], json!(["einkauf@works.example"]));
     assert_eq!(
         request["attachments"],
-        json!([{"kind":"sales-invoice","id":"00000000-0000-4000-8000-000000000101"}])
+        json!([{"kind":"sales-invoice","id":"00000000-0000-4000-8000-000000000102"}])
     );
-    assert_eq!(request["subject"], "Rechnung INV-00000012");
+    assert_eq!(request["subject"], "Rechnung INV-00000013");
     assert!(writes(&owner).is_empty());
     let path = format!(
         "/v1/workspace/proposals/{}/confirmation",
@@ -1622,6 +1643,22 @@ async fn invoice_mail_requires_confirmation_for_the_resolved_customer() {
     let (status, result) = call(&gateway, "POST", &path, TENANT).await;
     assert_eq!(status, 201, "{result}");
     assert_eq!(writes(&owner).len(), 1);
+
+    // Overdue: the customer is reminded of what is still open. Cancelled: nothing to send.
+    let (_, body) = gateway.ask("Rechnung 12 an den Kunden senden").await;
+    let request = &body["proposal"]["request"]["body"];
+    assert_eq!(
+        request["subject"], "Zahlungserinnerung zur Rechnung INV-00000012",
+        "{body}"
+    );
+    let text = request["text"].as_str().unwrap();
+    assert!(
+        text.contains("war am 20.12.2026 fällig. Offen sind noch 95,00 €."),
+        "{text}"
+    );
+    let (_, body) = gateway.ask("Rechnung 14 an den Kunden senden").await;
+    assert!(body["proposal"].is_null(), "{body}");
+    assert_eq!(body["answer"], "Rechnung INV-00000014 ist storniert.");
 }
 
 #[tokio::test]
