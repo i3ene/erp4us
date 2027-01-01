@@ -96,6 +96,15 @@ fn mail_address(contact: &str) -> Option<String> {
         .map(str::to_owned)
 }
 
+/// Where mail to a partner goes, as on its pages: the main contact, or the first other one with
+/// an address.
+fn address(partner: &Value) -> Option<String> {
+    let others = partner["contacts"].as_array().into_iter().flatten();
+    std::iter::once(&partner["profile"]["contact"])
+        .chain(others.map(|contact| &contact["email"]))
+        .find_map(|contact| mail_address(text(contact)?))
+}
+
 fn template(language: &str, number: &str, name: &str) -> (String, String) {
     if language == "de" {
         (
@@ -179,13 +188,13 @@ async fn recipient(
         .or_else(|| text(&fallback["code"]))
         .unwrap_or("?")
         .to_owned();
-    let Some(to) = text(&partner["profile"]["contact"]).and_then(mail_address) else {
+    let Some(to) = address(&partner) else {
         run.say(
             format!(
-                "{name} ({code}) has no mail address in its contact. Add one to the partner, then ask again."
+                "{name} ({code}) has no contact with a mail address. Add one to the partner, then ask again."
             ),
             format!(
-                "{name} ({code}) hat keine E-Mail-Adresse im Kontakt. Bitte beim Partner ergänzen und erneut fragen."
+                "{name} ({code}) hat keinen Kontakt mit E-Mail-Adresse. Bitte beim Partner ergänzen und erneut fragen."
             ),
         );
         return Ok(None);
@@ -474,6 +483,24 @@ mod tests {
         );
         assert_eq!(mail_address("Erika Muster, Tel. 0711 123"), None);
         assert_eq!(mail_address("@kunde.example x@localhost"), None);
+    }
+
+    #[test]
+    fn mail_goes_to_the_first_contact_with_an_address() {
+        let partner = |contact: &str| {
+            json!({"profile": {"contact": contact}, "contacts": [
+                {"name": "Erika Muster", "phone": "0711 123"},
+                {"name": "Jo Sample", "email": "jo@kunde.example"}]})
+        };
+        assert_eq!(
+            address(&partner("Erika Muster")).as_deref(),
+            Some("jo@kunde.example")
+        );
+        assert_eq!(
+            address(&partner("Erika Muster <erika@kunde.example>")).as_deref(),
+            Some("erika@kunde.example")
+        );
+        assert_eq!(address(&json!({"name": "Without contacts"})), None);
     }
 
     #[test]
