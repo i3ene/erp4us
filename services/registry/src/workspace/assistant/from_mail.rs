@@ -297,8 +297,8 @@ async fn order(run: &mut Run<'_>, mail: &Value) -> Result<(), StatusCode> {
         }
         _ => {
             run.say(
-                "The order refers to none of our quotations. Create the quotation for it first, or assign the mail to the quotation.".into(),
-                "Die Bestellung bezieht sich auf keines unserer Angebote. Bitte zuerst ein Angebot anlegen oder die E-Mail dem Angebot zuordnen.".into(),
+                "The order refers to none of our quotations. Use “Create order” on the mail, or assign the mail to the quotation.".into(),
+                "Die Bestellung bezieht sich auf keines unserer Angebote. Nutze „Auftrag anlegen“ an der E-Mail oder ordne sie dem Angebot zu.".into(),
             );
             Ok(())
         }
