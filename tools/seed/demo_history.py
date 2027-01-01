@@ -1085,9 +1085,13 @@ class History:
             expect=(200, 201))
 
     def exports(self):
-        """One export run of this month's customer invoices and one of the supplier invoices, as
+        """One export run of this month's customer invoices and one of a month's supplier invoices, as
         handed to the tax advisor."""
-        period = {"from": self.today.replace(day=1).isoformat(), "to": self.day(0)}
+        # The month in which the approved supplier invoice was issued, three days ago: in the first days
+        # of a month that is the month before.
+        first = (self.today - timedelta(days=3)).replace(day=1)
+        last = (first + timedelta(days=31)).replace(day=1) - timedelta(days=1)
+        period = {"from": first.isoformat(), "to": min(last, self.today).isoformat()}
         # Invoices carry the date on the company's clocks, which after midnight is not yet the UTC day.
         _, items = self.sales.call("GET", "/v1/sales/invoices/open-items")
         day = items["as_of"]
