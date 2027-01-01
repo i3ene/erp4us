@@ -32,14 +32,12 @@ struct Known {
 }
 
 impl Known {
-    fn read(steps: &[Step], evidence: Option<&[u8]>) -> Self {
+    fn read(steps: &[Step]) -> Self {
         let mut known = Self::default();
         for step in steps {
-            if evidence.is_none_or(|cited| cited.contains(&step.step)) {
-                known.collect(&step.data);
-                if step.data_truncated || step.data["truncated"] == true {
-                    known.longest = 0;
-                }
+            known.collect(&step.data);
+            if step.data_truncated || step.data["truncated"] == true {
+                known.longest = 0;
             }
         }
         known
@@ -85,16 +83,16 @@ impl Known {
 
 /// The figures of `answer` that nothing read supports, as written. Supported is what a cited
 /// result says, a record number the person named, a figure of the question that the answer
-/// denies, and what follows from other figures of the same answer. Earlier answers of the
+/// denies, a day the person named in words, and what follows from other figures of the same answer. Earlier answers of the
 /// conversation were checked the same way and count as read; earlier questions as asked.
 pub(super) fn unsupported(
     answer: &str,
     question: &str,
     earlier: &[Turn],
-    evidence: Option<&[u8]>,
     steps: &[Step],
+    today: Date,
 ) -> Vec<String> {
-    let mut known = Known::read(steps, evidence);
+    let mut known = Known::read(steps);
     let longest = known.longest;
     for turn in earlier {
         turn.read.iter().for_each(|read| known.collect(&read.told));
@@ -107,6 +105,9 @@ pub(super) fn unsupported(
     }
     // Only a list read now says how many there are.
     known.longest = longest;
+    for text in (earlier.iter().map(|turn| turn.question.as_str())).chain([question]) {
+        known.figures.extend(named_days(text, today));
+    }
     let asked: HashSet<Figure> = earlier
         .iter()
         .map(|turn| turn.question.as_str())
@@ -256,6 +257,34 @@ pub(super) fn right_weekdays(answer: &str) -> String {
     right + rest
 }
 
+/// The days a question means: "by Friday" is the next one or the one after it, "morgen" is
+/// tomorrow.
+fn named_days(text: &str, today: Date) -> impl Iterator<Item = Figure> {
+    const NEAR: [(&str, &str); 3] = [
+        ("heute", "today"),
+        ("morgen", "tomorrow"),
+        ("übermorgen", "day after tomorrow"),
+    ];
+    let text = text.to_lowercase();
+    let says = |name: &str| {
+        let words = || text.split(|c: char| !c.is_alphanumeric());
+        words().any(|word| word == name) || (name.contains(' ') && text.contains(name))
+    };
+    let days: Vec<_> = (0..=14)
+        .map(|ahead| (ahead, today + time::Duration::days(ahead)))
+        .filter(|(ahead, day)| {
+            let near = usize::try_from(*ahead).ok().and_then(|at| NEAR.get(at));
+            near.is_some_and(|(german, english)| says(german) || says(english))
+                || WEEKDAYS.iter().any(|(german, english, weekday)| {
+                    *weekday == day.weekday()
+                        && (says(&german.to_lowercase()) || says(&english.to_lowercase()))
+                })
+        })
+        .map(|(_, day)| Figure::Date(day))
+        .collect();
+    days.into_iter()
+}
+
 /// Weekdays that nothing backs: "Komm am Montag wieder" when nobody said Monday, and no date
 /// that was read or stands in the answer is one.
 pub(super) fn guessed_weekdays(
@@ -265,7 +294,7 @@ pub(super) fn guessed_weekdays(
     steps: &[Step],
     today: Date,
 ) -> Vec<String> {
-    let mut known = Known::read(steps, None);
+    let mut known = Known::read(steps);
     for turn in earlier {
         turn.read.iter().for_each(|read| known.collect(&read.told));
         turn.became.iter().for_each(|report| known.collect(report));
@@ -428,7 +457,7 @@ fn strayed(answer: &str, question: &str, earlier: &[Turn], steps: &[Step]) -> Ve
     if subject.is_empty() || steps.is_empty() {
         return Vec::new();
     }
-    let mut read = Known::read(steps, None);
+    let mut read = Known::read(steps);
     for step in steps {
         read.collect(&step.arguments);
     }
@@ -764,6 +793,9 @@ mod tests {
 
     use super::*;
 
+    /// A Friday.
+    const DAY: Date = time::macros::date!(2027 - 01 - 01);
+
     fn missing(answer: &str, question: &str, data: Value) -> Vec<String> {
         let step = Step {
             step: 1,
@@ -775,7 +807,7 @@ mod tests {
             data_truncated: false,
             sources: Vec::new(),
         };
-        unsupported(answer, question, &[], Some(&[1]), &[step])
+        unsupported(answer, question, &[], &[step], DAY)
     }
 
     #[test]
@@ -894,6 +926,17 @@ mod tests {
     }
 
     #[test]
+    fn a_day_the_person_named_needs_no_result() {
+        let open = |answer: &str, question: &str| unsupported(answer, question, &[], &[], DAY);
+        let friday = "Schreib dem Lieferanten, dass wir die Teile bis Freitag brauchen.";
+        assert!(open("Wir brauchen die Teile bis Freitag, 08.01.2027.", friday).is_empty());
+        assert_eq!(open("Bis 07.01.2027.", friday), ["07.01.2027"]);
+        assert!(open("Am 02.01.2027.", "Geht es morgen?").is_empty());
+        assert!(open("On 2027-01-04.", "Can it leave on Monday?").is_empty());
+        assert_eq!(open("Am 02.01.2027.", "Wann kommt es?"), ["02.01.2027"]);
+    }
+
+    #[test]
     fn calculates_in_steps_and_remembers_the_conversation() {
         let turn = Turn {
             question: "Wir haben 27 Bücher und 2 Displays, je Paket 10 und 1.".into(),
@@ -901,7 +944,7 @@ mod tests {
             ..Turn::default()
         };
         let check = |answer: &str, question: &str, earlier: &[Turn]| {
-            unsupported(answer, question, earlier, None, &[])
+            unsupported(answer, question, earlier, &[], DAY)
         };
         assert!(
             check(
@@ -976,7 +1019,7 @@ mod tests {
             sources: Vec::new(),
         };
         let check = |answer: &str, question: &str, step: Step| {
-            unsupported(answer, question, std::slice::from_ref(&turn), None, &[step])
+            unsupported(answer, question, std::slice::from_ref(&turn), &[step], DAY)
         };
         let stock = || {
             step(

@@ -424,7 +424,8 @@ impl<P: ModelProvider + Sync> Assistant<P> {
                     );
                     continue;
                 }
-                let wrong = figures::unsupported(&answer, request.question, turns, None, steps);
+                let today = nabs_company_day::today();
+                let wrong = figures::unsupported(&answer, request.question, turns, steps, today);
                 let chances = if wrong.is_empty() { 1 } else { 2 };
                 if checked < chances
                     && !last
@@ -437,7 +438,7 @@ impl<P: ModelProvider + Sync> Assistant<P> {
                             request.question,
                             turns,
                             steps,
-                            nabs_company_day::today(),
+                            today,
                         );
                         objection(&answer, &wrong, &foreign, &days, steps.is_empty())
                     }
@@ -454,7 +455,7 @@ impl<P: ModelProvider + Sync> Assistant<P> {
                     .then(|| figures::without(&answer, &wrong))
                     .flatten()
                     .filter(|kept| {
-                        figures::unsupported(kept, request.question, turns, None, steps).is_empty()
+                        figures::unsupported(kept, request.question, turns, steps, today).is_empty()
                     });
                 let (answer, wrong) = match kept {
                     Some(kept) if !steps.is_empty() || looked_up => {
@@ -557,7 +558,12 @@ impl<P: ModelProvider + Sync> Assistant<P> {
                 .map_err(|_| Stop::Clarify(ModelTimedOut))?
                 .map_err(Stop::Status)?;
                 match outcome {
-                    Done::Told(result, table) => {
+                    Done::Told(mut result, table) => {
+                        if same_rows(&call.name, &result, &read) {
+                            result["note"] = "These are the same rows an earlier call gave. \
+                                Asking in yet another way finds no others: answer with them."
+                                .into();
+                        }
                         if let Some(table) = table {
                             let step = u8::try_from(desk.run.steps.len()).unwrap_or(u8::MAX);
                             tables.push((step, *table));
@@ -597,6 +603,15 @@ impl<P: ModelProvider + Sync> Assistant<P> {
             AssistantLimit,
         )
     }
+}
+
+/// Whether a list came back as an earlier call of the same tool gave it.
+fn same_rows(tool: &str, result: &Value, read: &[Read]) -> bool {
+    let rows = &result["data"]["rows"];
+    rows.as_array().is_some_and(|rows| !rows.is_empty())
+        && read
+            .iter()
+            .any(|own| own.call.name == tool && own.told["data"]["rows"] == *rows)
 }
 
 /// A record number a call gives that nobody said and no result holds: the model made it up.
