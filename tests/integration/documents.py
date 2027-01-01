@@ -908,7 +908,7 @@ def main():
                 revoked.mkdir()
                 policy = json.loads((identity.DIRECTORY / "identity-policy.json").read_text())
                 for grant in policy["principals"][WHO["author"]]["grants"]:
-                    grant["permissions"].remove("master-data.article.rename")
+                    grant["permissions"].remove("master-data.article.register")
                 revoked_policy = revoked / "policy.json"
                 revoked_policy.write_text(json.dumps(policy))
                 with article_pim.master_data(uris["master_data"], revoked,

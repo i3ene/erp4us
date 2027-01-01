@@ -113,6 +113,10 @@ pub(super) fn german(error: &str) -> String {
     ) {
         return format!("Lagereinheit: Der Artikel zählt in {unit}; ändere die Einheit am Artikel");
     }
+    if error.starts_with("name: this Article exists under another name") {
+        return "Der Artikel heißt schon anders; umbenennen darf nur, wer das Recht dazu hat"
+            .to_owned();
+    }
     if error.starts_with("stock_unit: you may not") {
         return "Lagereinheit darfst du nicht setzen; lass die Spalte weg".to_owned();
     }

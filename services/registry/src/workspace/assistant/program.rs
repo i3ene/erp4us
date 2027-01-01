@@ -161,8 +161,15 @@ fn article_properties() -> Value {
     })
 }
 
+/// A list also changes Articles that exist, and only there a name is replaced.
+fn listed_properties() -> Value {
+    let mut properties = article_properties();
+    properties["new_name"] = text("Renames an existing article, only if asked", 120);
+    properties
+}
+
 fn listed(articles: Option<&Value>) -> Result<Vec<Listed>, InvalidArguments> {
-    let properties = article_properties();
+    let properties = listed_properties();
     articles
         .and_then(Value::as_array)
         .filter(|articles| (1..=article_list::MAX_ARTICLES).contains(&articles.len()))
@@ -176,6 +183,7 @@ fn listed(articles: Option<&Value>) -> Result<Vec<Listed>, InvalidArguments> {
             Ok(Listed {
                 sku: said(article.get("sku"))?,
                 name: optional(article, "name")?.unwrap_or_default(),
+                rename: optional(article, "new_name")?,
                 facts: facts(article)?,
             })
         })
@@ -295,15 +303,15 @@ impl Proposable {
             ),
             Kind::MasterDataImport => (
                 "propose_articles",
-                "Several new articles, confirmed as one, or changes to existing ones: supplier, \
-                 purchase price, lead time, class, attributes and tags; nothing else changes \
+                "Several new articles, confirmed as one, or changes to existing ones: name, \
+                 supplier, purchase price, lead time, class, attributes and tags; nothing else changes \
                  there. Give only what the person or a paper says; prices are net in EUR; a new \
                  supplier needs its lead time.",
                 json!({"articles": {
                     "type": "array", "minItems": 1, "maxItems": article_list::MAX_ARTICLES,
                     "items": {
                         "type": "object",
-                        "properties": article_properties(),
+                        "properties": listed_properties(),
                         "required": ["sku"],
                         "additionalProperties": false,
                     },
@@ -568,7 +576,12 @@ impl Proposable {
                 // Class, attributes, tags and a unit it is measured in are set together with the
                 // article by the import.
                 if facts.describes() || facts.measured().is_some() {
-                    Command::NewArticles(vec![Listed { sku, name, facts }])
+                    Command::NewArticles(vec![Listed {
+                        sku,
+                        name,
+                        rename: None,
+                        facts,
+                    }])
                 } else {
                     Command::NewArticle {
                         sku,

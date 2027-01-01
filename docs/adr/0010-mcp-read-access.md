@@ -27,7 +27,7 @@ their own rights. The program speaks the
   at worst leave an unwanted proposal. Users, roles, uploaded files and the letterhead are not offered, nor is
   the release of a bill of materials. Several new articles are one proposal (`propose_articles`): the
   list goes through Master Data's import check, and applying it needs the import permission. It also
-  carries class, attributes and tags, for existing articles too; only classes and attributes the
+  carries class, attributes and tags, for existing articles too, and a new name given as such; only classes and attributes the
   company defined are taken. At
   most 48 proposals wait per person before a program can add another.
 - **Two tokens.** The program's token has the audience `https://<host>/mcp` and opens nothing else;

@@ -28,7 +28,8 @@ use tokio::time::timeout;
 use uuid::Uuid;
 
 const ARTICLE_READ: &str = "master-data.article.read";
-const ARTICLE_RENAME: &str = "master-data.article.rename";
+const ARTICLE_REGISTER: &str = "master-data.article.register";
+pub(crate) const ARTICLE_RENAME: &str = "master-data.article.rename";
 /// What an Article is bought for: its purchase price with quantity breaks, for a service its
 /// internal cost rate. Reading or writing it needs this besides the permission of the request.
 pub(crate) const PURCHASE_PRICE_READ: &str = "master-data.purchase-price.read";
@@ -101,7 +102,7 @@ pub(crate) fn router(
                 }
             })
             .layer(middleware::from_fn_with_state(
-                (auth.clone(), "master-data.article.register"),
+                (auth.clone(), ARTICLE_REGISTER),
                 authorize,
             )),
         )
@@ -157,7 +158,7 @@ pub(crate) fn router(
             "/v1/articles/{id}/document-attach-check",
             get(check_document_attachment)
                 .layer(middleware::from_fn_with_state(
-                    (auth.clone(), ARTICLE_RENAME),
+                    (auth.clone(), ARTICLE_REGISTER),
                     authorize,
                 ))
                 .layer(middleware::from_fn_with_state(

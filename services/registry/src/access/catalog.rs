@@ -200,6 +200,19 @@ mod tests {
         assert!(engineering.contains("master-data.classification.assign"));
         assert!(engineering.contains("manufacturing.bom-revision.draft"));
         assert!(!engineering.iter().any(|p| p.contains("release")));
+        // Renaming an article others use, retiring it or merging it stays with the administrator.
+        for right in ["article.rename", "article-lifecycle.write", "article.merge"] {
+            let right = format!("master-data.{right}");
+            assert!(catalog.permissions.iter().any(|known| known.id == right));
+            let holds = |role: &&Predefined| role.permissions.contains(&right);
+            let holders: Vec<&str> = catalog
+                .roles
+                .iter()
+                .filter(holds)
+                .map(|role| role.id.as_str())
+                .collect();
+            assert_eq!(holders, ["administrator"], "{right}");
+        }
         // Whoever stands at the machine reports what happens there and does not change the plan.
         let workshop = &catalog.predefined("workshop").unwrap().permissions;
         assert!(workshop.contains("manufacturing.workload.report"));

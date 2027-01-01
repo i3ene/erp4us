@@ -1008,6 +1008,7 @@ async fn prepare_first_new(
             Some(Listed {
                 sku: facts.number.as_deref().and_then(sku_of)?,
                 name: facts.name.clone()?,
+                rename: None,
                 facts: facts.clone(),
             })
         })
