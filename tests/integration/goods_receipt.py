@@ -122,6 +122,9 @@ def main():
     assert status == 200 and confirmed["revision"] == 3 and confirmed["state"] == "issued", confirmed
     assert confirmed["confirmation"]["delivery_date"] == confirmed_date
     assert confirmed["confirmation"]["supplier_reference"] == "AB-4711"
+    # The supplier names its own number, in capital letters or not.
+    assert orders_of(later["id"], supplier_reference="ab-4711") == [confirmed]
+    assert orders_of(later["id"], supplier_reference="AB-471") == []
     # One read model: the order detail names the confirmed date and where it came from.
     detail = call(path)[2]
     assert detail["expected_date"] == issued["expected_date"], detail
