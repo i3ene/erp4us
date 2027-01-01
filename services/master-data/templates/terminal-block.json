@@ -1,0 +1,14 @@
+{
+  "field": "electrical",
+  "de": "Reihenklemme",
+  "en": "Terminal block",
+  "attributes": [
+    "terminal-function",
+    "cross-section-min",
+    "cross-section-max",
+    "current",
+    "voltage",
+    "connection",
+    "width"
+  ]
+}

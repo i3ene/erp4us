@@ -1,0 +1,16 @@
+{
+  "field": "mechanics",
+  "de": "Halbzeug",
+  "en": "Semi-finished product",
+  "attributes": [
+    "stock-form",
+    "material",
+    "thickness",
+    "width",
+    "height",
+    "outer-diameter",
+    "length",
+    "standard",
+    "certificate"
+  ]
+}

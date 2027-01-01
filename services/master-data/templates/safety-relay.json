@@ -1,0 +1,13 @@
+{
+  "field": "automation",
+  "de": "Sicherheitsrelais",
+  "en": "Safety relay",
+  "attributes": [
+    "safety-level",
+    "main-contacts",
+    "auxiliary-contacts",
+    "control-voltage",
+    "mounting",
+    "width"
+  ]
+}

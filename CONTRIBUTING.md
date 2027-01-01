@@ -9,6 +9,8 @@ translations, bug reports.
   make the checks in [AGENTS.md](AGENTS.md#checks) pass. Include one English `Changelog:` line explaining the effect for users.
 - **Public holidays of your country:** one small file, no Rust needed. See
   [how to add it](crates/nabs-company-day/holidays/README.md).
+- **Templates for article classes:** one small file per class. See
+  [how to add it](services/master-data/templates/README.md).
 - **Security issues:** report privately, see [SECURITY.md](SECURITY.md).
 
 Contributions are licensed under [Apache-2.0](LICENSE). Please follow the

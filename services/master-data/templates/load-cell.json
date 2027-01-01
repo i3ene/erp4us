@@ -1,0 +1,13 @@
+{
+  "field": "automation",
+  "de": "Wägezelle",
+  "en": "Load cell",
+  "attributes": [
+    "capacity",
+    "design",
+    "accuracy-class",
+    "material",
+    "output-signal",
+    "protection"
+  ]
+}

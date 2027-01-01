@@ -1,0 +1,14 @@
+{
+  "field": "automation",
+  "de": "Industrie-Switch",
+  "en": "Industrial switch",
+  "attributes": [
+    "ports",
+    "port-speed",
+    "managed",
+    "poe",
+    "voltage",
+    "mounting",
+    "protection"
+  ]
+}

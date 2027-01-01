@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Not Another Business System — Master Data
-  version: 0.24.0
+  version: 0.25.0
   description: >
     Articles, their versions, classification, units, pack rules, suppliers and customers, and the
     company profile, scoped to the verified tenant and organization. Boolean, numeric-range and
@@ -117,6 +117,28 @@ paths:
         '413': { $ref: '#/components/responses/Problem' }
         '415': { $ref: '#/components/responses/Problem' }
         '422': { $ref: '#/components/responses/Problem' }
+        '503': { $ref: '#/components/responses/Problem' }
+  /v1/classification/class-templates:
+    parameters:
+      - $ref: '#/components/parameters/Tenant'
+      - $ref: '#/components/parameters/Organization'
+    get:
+      operationId: listArticleClassTemplates
+      description: >
+        Requires master-data.classification.read. Ready-made classes to start from, the same in
+        every company, by field and name in the language of Accept-Language (German or English).
+        Send what fits to classes:check and createArticleClasses, without the attributes the company
+        does not need; the class is its own from then on.
+      responses:
+        '200':
+          description: All templates.
+          headers:
+            Vary: { schema: { type: string } }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ArticleClassTemplates' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '503': { $ref: '#/components/responses/Problem' }
   /v1/classification/attributes/{id}:
     parameters:
@@ -4175,6 +4197,38 @@ components:
                       properties:
                         type: { enum: [text, boolean, integer, decimal, enum, multi_select] }
                     required: { type: boolean }
+    ArticleClassTemplates:
+      type: object
+      additionalProperties: false
+      required: [templates]
+      properties:
+        templates:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [key, field, name, attributes]
+            properties:
+              key: { type: string, description: The same in both languages, such as power-supply. }
+              field: { type: string, description: Where such articles belong, such as Electrical. }
+              name: { $ref: '#/components/schemas/ClassificationText' }
+              attributes:
+                type: array
+                minItems: 1
+                maxItems: 16
+                items:
+                  type: object
+                  additionalProperties: false
+                  required: [name, constraint, required]
+                  properties:
+                    name: { $ref: '#/components/schemas/ClassificationText' }
+                    constraint:
+                      type: object
+                      description: As createArticleClasses takes it.
+                      required: [type]
+                      properties:
+                        type: { enum: [text, boolean, integer, decimal, enum] }
+                    required: { type: boolean, description: Always false; each company decides it. }
     PlannedArticleClasses:
       type: object
       additionalProperties: false

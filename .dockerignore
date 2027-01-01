@@ -9,6 +9,7 @@
 !crates/*/holidays/*.json
 !services/master-data/Cargo.toml
 !services/master-data/src/**
+!services/master-data/templates/*.json
 # The synthetic seed ships in the Master Data image for `nabsctl demo-data`.
 !tools/seed/*.py
 !tools/seed/*.json

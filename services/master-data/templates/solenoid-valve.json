@@ -1,0 +1,17 @@
+{
+  "field": "fluids",
+  "de": "Magnetventil",
+  "en": "Solenoid valve",
+  "attributes": [
+    "valve-function",
+    "voltage",
+    "voltage-type",
+    "rest-position",
+    "port",
+    "nominal-size",
+    "medium",
+    "pressure-min",
+    "pressure-max",
+    "protection"
+  ]
+}

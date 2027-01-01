@@ -1,0 +1,15 @@
+{
+  "field": "fluids",
+  "de": "Pneumatikzylinder",
+  "en": "Pneumatic cylinder",
+  "attributes": [
+    "bore",
+    "stroke",
+    "acting",
+    "cushioning",
+    "port",
+    "rod-thread",
+    "pressure-max",
+    "standard"
+  ]
+}

@@ -1,0 +1,14 @@
+{
+  "field": "fluids",
+  "de": "Seitenkanalverdichter",
+  "en": "Side channel blower",
+  "attributes": [
+    "flow-gas",
+    "pressure-max",
+    "power",
+    "phases",
+    "voltage",
+    "port",
+    "protection"
+  ]
+}

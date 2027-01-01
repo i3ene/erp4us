@@ -1,0 +1,12 @@
+{
+  "field": "mechanics",
+  "de": "Linearführung",
+  "en": "Linear guide",
+  "attributes": [
+    "frame-size",
+    "length",
+    "dynamic-load",
+    "static-load",
+    "accuracy-class"
+  ]
+}

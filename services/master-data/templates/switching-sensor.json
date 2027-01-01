@@ -1,0 +1,15 @@
+{
+  "field": "automation",
+  "de": "Schaltender Sensor",
+  "en": "Switching sensor",
+  "attributes": [
+    "sensing-principle",
+    "sensing-range",
+    "switching-output",
+    "contact-type",
+    "design",
+    "voltage",
+    "connection",
+    "protection"
+  ]
+}

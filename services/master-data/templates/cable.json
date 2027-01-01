@@ -1,0 +1,15 @@
+{
+  "field": "electrical",
+  "de": "Leitung",
+  "en": "Cable",
+  "attributes": [
+    "cores",
+    "cross-section",
+    "shielded",
+    "outer-diameter",
+    "sheath",
+    "drag-chain",
+    "halogen-free",
+    "voltage"
+  ]
+}

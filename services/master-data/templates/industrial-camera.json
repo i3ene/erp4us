@@ -1,0 +1,16 @@
+{
+  "field": "automation",
+  "de": "Industriekamera",
+  "en": "Industrial camera",
+  "attributes": [
+    "camera-interface",
+    "pixels-horizontal",
+    "pixels-vertical",
+    "sensor-format",
+    "lens-mount",
+    "colour-image",
+    "frame-rate",
+    "voltage",
+    "protection"
+  ]
+}

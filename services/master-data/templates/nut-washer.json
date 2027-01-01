@@ -1,0 +1,11 @@
+{
+  "field": "mechanics",
+  "de": "Mutter und Scheibe",
+  "en": "Nut and washer",
+  "attributes": [
+    "thread",
+    "standard",
+    "material",
+    "surface"
+  ]
+}

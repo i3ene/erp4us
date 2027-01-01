@@ -1,0 +1,16 @@
+{
+  "field": "automation",
+  "de": "Industrierechner",
+  "en": "Industrial PC",
+  "attributes": [
+    "processor",
+    "memory",
+    "storage",
+    "operating-system",
+    "fanless",
+    "voltage",
+    "power-input",
+    "mounting",
+    "protection"
+  ]
+}

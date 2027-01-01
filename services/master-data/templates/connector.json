@@ -1,0 +1,13 @@
+{
+  "field": "electrical",
+  "de": "Steckverbinder",
+  "en": "Connector",
+  "attributes": [
+    "design",
+    "poles",
+    "current",
+    "voltage",
+    "protection",
+    "cross-section-max"
+  ]
+}

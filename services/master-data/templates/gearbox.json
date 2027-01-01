@@ -1,0 +1,13 @@
+{
+  "field": "drives",
+  "de": "Getriebe",
+  "en": "Gearbox",
+  "attributes": [
+    "gear-type",
+    "ratio",
+    "torque",
+    "backlash",
+    "frame-size",
+    "shaft-diameter"
+  ]
+}
