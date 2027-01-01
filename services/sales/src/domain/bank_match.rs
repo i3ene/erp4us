@@ -64,6 +64,13 @@ pub(crate) struct Proposal {
     pub cash_discount: bool,
 }
 
+/// What one of the invoices a payment names gets of it, as the command that records it there.
+#[derive(Serialize)]
+pub(crate) struct Part {
+    pub invoice_id: Uuid,
+    pub payment: RecordPayment,
+}
+
 #[derive(Serialize)]
 pub(crate) struct Entry {
     pub payment: RecordPayment,
@@ -74,6 +81,9 @@ pub(crate) struct Entry {
     pub doubt: Option<Doubt>,
     /// The invoices the state is about: where the payment is recorded, else those its text names.
     pub invoices: Vec<Item>,
+    /// For several invoices that are open with exactly the amount together: one payment for each.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub parts: Vec<Part>,
     /// The sales orders its text names, when it names no invoice.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub orders: Vec<NamedOrder>,
@@ -99,7 +109,13 @@ pub(crate) fn matched(
     orders: &[NamedOrder],
     today: Date,
 ) -> Vec<Entry> {
-    let listed: HashSet<Uuid> = incoming.iter().map(|e| e.payment.command_id).collect();
+    let listed: HashSet<Uuid> = incoming
+        .iter()
+        .flat_map(|entry| {
+            let parts = entry.numbers.iter().map(|number| part_id(entry, number));
+            parts.chain([entry.payment.command_id])
+        })
+        .collect();
     let mut by_number = HashMap::new();
     let mut recorded_on = HashMap::new();
     let mut by_hand = Vec::new();
@@ -140,6 +156,13 @@ pub(crate) fn matched(
         .map(|mut entry| {
             let (mut state, invoices) =
                 state(&entry, orders, &recorded_on, &by_number, &mut by_hand);
+            if state == State::Several
+                && invoices
+                    .iter()
+                    .all(|item| recorded_on.contains_key(&part_id(&entry, &item.invoice_number)))
+            {
+                state = State::Recorded;
+            }
             let doubt = match (state, &invoices[..]) {
                 (State::Recorded | State::ProbablyRecorded, _) => None,
                 (State::Clear, [item]) => entry
@@ -168,6 +191,11 @@ pub(crate) fn matched(
             if state == State::Clear && doubt.is_some() {
                 state = State::Check;
             }
+            let parts = if state == State::Several && doubt.is_none() {
+                parts(&entry, &invoices, &by_number, &recorded_on, &mut left)
+            } else {
+                Vec::new()
+            };
             let unknown_orders = entry
                 .orders
                 .iter()
@@ -192,12 +220,68 @@ pub(crate) fn matched(
                 state,
                 doubt,
                 invoices: invoices.into_iter().cloned().collect(),
+                parts,
                 orders,
                 unknown_orders,
                 proposal,
             }
         })
         .collect()
+}
+
+/// The ID of what an entry pays on one of the invoices it names: the same in every statement.
+fn part_id(entry: &Incoming, invoice_number: &str) -> Uuid {
+    Uuid::new_v5(&entry.payment.command_id, invoice_number.as_bytes())
+}
+
+/// Splits a payment for several invoices when it is exactly what is open on all of them. Otherwise,
+/// or once a part is recorded, a person says what each of them gets.
+fn parts(
+    entry: &Incoming,
+    invoices: &[&Item],
+    by_number: &HashMap<&str, &Item>,
+    recorded_on: &HashMap<Uuid, &Item>,
+    left: &mut HashMap<Uuid, Money>,
+) -> Vec<Part> {
+    let id = |item: &Item| part_id(entry, &item.invoice_number);
+    let open: i128 = invoices
+        .iter()
+        .map(|item| item.remaining.minor_units())
+        .sum();
+    if open != entry.payment.amount.minor_units()
+        || !all_known(entry, by_number)
+        || invoices.iter().any(|item| {
+            item.status == Status::Cancelled
+                || item.remaining.minor_units() <= 0
+                || recorded_on.contains_key(&id(item))
+                || left.contains_key(&item.invoice_id)
+        })
+    {
+        return Vec::new();
+    }
+    invoices
+        .iter()
+        .map(|item| {
+            if let Ok(nothing) = Money::zero(item.remaining.currency()) {
+                left.insert(item.invoice_id, nothing);
+            }
+            Part {
+                invoice_id: item.invoice_id,
+                payment: RecordPayment {
+                    command_id: id(item),
+                    amount: item.remaining,
+                    ..entry.payment.clone()
+                },
+            }
+        })
+        .collect()
+}
+
+/// Every number of the text, read one way or the other, is an invoice.
+fn all_known(entry: &Incoming, by_number: &HashMap<&str, &Item>) -> bool {
+    entry.readings.iter().any(|numbers| {
+        !numbers.is_empty() && numbers.iter().all(|n| by_number.contains_key(n.as_str()))
+    })
 }
 
 /// What speaks against recording the entry on the one invoice its text names.
@@ -207,14 +291,11 @@ fn doubt(
     by_number: &HashMap<&str, &Item>,
     today: Date,
 ) -> Option<Doubt> {
-    let all_known = entry.readings.iter().any(|numbers| {
-        !numbers.is_empty() && numbers.iter().all(|n| by_number.contains_key(n.as_str()))
-    });
     if !entry.payment.valid(today) {
         Some(Doubt::Date)
     } else if entry.payer.is_some() && !same_customer(entry, item) && !settles(entry, item) {
         Some(Doubt::Payer)
-    } else if !all_known {
+    } else if !all_known(entry, by_number) {
         Some(Doubt::Number)
     } else {
         None
@@ -542,6 +623,48 @@ mod tests {
                 (State::Unnamed, vec![]),
             ]
         );
+    }
+
+    #[test]
+    fn a_payment_for_several_invoices_is_split_when_it_is_exactly_what_is_open() {
+        let open = || {
+            vec![
+                invoice(1, "Mill", "200.00", &[]),
+                invoice(2, "Mill", "80.50", &[]),
+            ]
+        };
+        let split = |entries: Vec<Incoming>, known: &[Known]| -> Vec<Vec<RecordPayment>> {
+            matched(entries, known, &[], today())
+                .into_iter()
+                .map(|entry| entry.parts.into_iter().map(|part| part.payment).collect())
+                .collect()
+        };
+        let entry = |amount: &str, numbers: &[u32]| paid_in(1, amount, "MILL", numbers);
+        let parts = split(vec![entry("280.50", &[1, 2])], &open()).remove(0);
+        assert_eq!(
+            (parts[0].amount, parts[1].amount),
+            (eur("200.00"), eur("80.50"))
+        );
+        assert_ne!(parts[0].command_id, parts[1].command_id);
+        // Another amount, or a number nobody knows: a person says what each gets.
+        assert!(split(vec![entry("280.00", &[1, 2])], &open())[0].is_empty());
+        assert!(split(vec![entry("280.50", &[1, 2, 99])], &open())[0].is_empty());
+        // The same twice: only the first can be split.
+        let mut again = entry("280.50", &[1, 2]);
+        again.payment.command_id = Uuid::from_u128(2);
+        let twice = split(vec![entry("280.50", &[1, 2]), again], &open());
+        assert!(!twice[0].is_empty() && twice[1].is_empty());
+        // One part is recorded, then all of them.
+        let mut known = open();
+        known[0] = invoice(1, "Mill", "0.00", &parts[..1]);
+        let read = |known: &[Known]| {
+            matched(vec![entry("280.50", &[1, 2])], known, &[], today()).remove(0)
+        };
+        let half = read(&known);
+        assert!(half.state == State::Several && half.parts.is_empty());
+        known[1] = invoice(2, "Mill", "0.00", &parts[1..]);
+        let all = read(&known);
+        assert!(all.state == State::Recorded && all.invoices.len() == 2);
     }
 
     #[test]
