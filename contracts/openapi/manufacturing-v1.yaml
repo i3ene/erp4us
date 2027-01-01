@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Not Another Business System — Manufacturing planning
-  version: 1.24.0
+  version: 1.25.0
   description: Gross planning against stored, revisioned manufacturing structures; BOM authoring with multi-level explosion and where-used navigation; BOM import from CAD or PDM systems as drafts; measured planning definitions and run release; and assembly orders that build a Sales order line from its released BOM. Manufacturing posts no stock itself; Inventory books assembly orders and measured runs.
 security:
   - AccessToken: []
@@ -920,7 +920,7 @@ paths:
               required: [expected_revision, groups, gap_days]
               properties:
                 expected_revision: { type: integer, minimum: 0 }
-                shifts: { type: array, maxItems: 10, description: Replaces all shifts; absent means none., items: { $ref: '#/components/schemas/Shift' } }
+                shifts: { type: array, maxItems: 10, description: 'Replaces all shifts, none with an empty list; absent leaves them as they are.', items: { $ref: '#/components/schemas/Shift' } }
                 groups: { type: array, maxItems: 50, items: { $ref: '#/components/schemas/MachineGroup' } }
                 gap_days: { $ref: '#/components/schemas/GapDays' }
       responses:
@@ -1801,7 +1801,7 @@ components:
       type: array
       maxItems: 10
       uniqueItems: true
-      description: Shifts of the company by id; none means closed. Their hours are 24 at most together.
+      description: Shifts of the company by id; none means closed. Time that two of them share counts once.
       items: { type: string, format: uuid }
     ShiftWeek:
       type: array
