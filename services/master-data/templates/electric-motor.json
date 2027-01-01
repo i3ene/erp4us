@@ -1,0 +1,18 @@
+{
+  "field": "drives",
+  "de": "Elektromotor",
+  "en": "Electric motor",
+  "attributes": [
+    "motor-type",
+    "power",
+    "speed",
+    "torque",
+    "voltage",
+    "current",
+    "frequency",
+    "frame-size",
+    "efficiency-class",
+    "brake",
+    "protection"
+  ]
+}

@@ -1,0 +1,13 @@
+{
+  "field": "electrical",
+  "de": "Motorschutzschalter",
+  "en": "Motor protection switch",
+  "attributes": [
+    "setting-min",
+    "setting-max",
+    "power",
+    "poles",
+    "breaking-capacity",
+    "auxiliary-contacts"
+  ]
+}

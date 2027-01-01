@@ -1,0 +1,15 @@
+{
+  "field": "optics",
+  "de": "Faserlaser",
+  "en": "Fibre laser",
+  "attributes": [
+    "optical-power",
+    "operating-mode",
+    "wavelength",
+    "laser-class",
+    "cooling",
+    "input-voltage-min",
+    "input-voltage-max",
+    "phases"
+  ]
+}

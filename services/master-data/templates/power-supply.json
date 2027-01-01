@@ -1,0 +1,14 @@
+{
+  "field": "electrical",
+  "de": "Netzteil",
+  "en": "Power supply",
+  "attributes": [
+    "output-voltage",
+    "output-current",
+    "input-voltage-min",
+    "input-voltage-max",
+    "phases",
+    "mounting",
+    "protection"
+  ]
+}

@@ -1,0 +1,13 @@
+{
+  "field": "electrical",
+  "de": "Leitungsschutzschalter",
+  "en": "Circuit breaker",
+  "attributes": [
+    "current",
+    "trip-curve",
+    "poles",
+    "voltage",
+    "voltage-type",
+    "breaking-capacity"
+  ]
+}

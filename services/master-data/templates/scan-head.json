@@ -1,0 +1,13 @@
+{
+  "field": "optics",
+  "de": "Scankopf",
+  "en": "Scan head",
+  "attributes": [
+    "aperture",
+    "wavelength",
+    "control-interface",
+    "voltage",
+    "cooling",
+    "weight"
+  ]
+}

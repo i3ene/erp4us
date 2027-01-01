@@ -6,6 +6,7 @@ mod localized_reads;
 mod model;
 mod repository;
 mod search;
+mod templates;
 mod together;
 mod written;
 
@@ -125,6 +126,10 @@ pub(crate) fn routes(auth: Auth) -> Router<Store> {
                     route.layer(permit(permission))
                 })
                 .layer(DefaultBodyLimit::max(together::MAX_BYTES)),
+        )
+        .route(
+            "/v1/classification/class-templates",
+            get(templates::list).layer(permit(READ)),
         )
         .route(
             "/v1/classification/attributes/resolve",

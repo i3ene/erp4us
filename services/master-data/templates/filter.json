@@ -1,0 +1,14 @@
+{
+  "field": "fluids",
+  "de": "Filter",
+  "en": "Filter",
+  "attributes": [
+    "medium",
+    "filter-rating",
+    "flow-liquid",
+    "flow-gas",
+    "pressure-max",
+    "port",
+    "filter-element"
+  ]
+}

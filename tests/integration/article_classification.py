@@ -70,6 +70,18 @@ def classes_with_their_attributes(request):
         for slot in range(16)]} for number in range(8)]}
     status, checked = send(f"{CLASSES}:check", most)
     assert status == 200 and len(checked["classes"]) == 8, checked
+    # Every template is offered in the reader's language and can be created as it is.
+    def offered(language):
+        status, _, result = request("/v1/classification/class-templates", bearer=author, scope=scope,
+                                    extra_headers={"Accept-Language": language})
+        assert status == 200, result
+        return [{key: row[key] for key in ("name", "attributes")} for row in result["templates"]]
+    assert any(row["name"] == "Circuit breaker" for row in offered("en"))
+    templates = offered("de")
+    assert any(row["name"] == "Leitungsschutzschalter" for row in templates)
+    for start in range(0, len(templates), 8):
+        status, created = send(CLASSES, {"classes": templates[start:start + 8]})
+        assert status in (200, 201), created
 
 
 def exercise(request):

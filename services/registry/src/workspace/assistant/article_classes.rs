@@ -36,7 +36,7 @@ pub(super) fn properties() -> Value {
                             },
                             "unit": {
                                 "type": "string", "minLength": 1, "maxLength": 40,
-                                "description": "Of a number: MM, M, KG, V, KW, L, MIN, H, PCT or a unit of the company",
+                                "description": "Of a number: MM, MM2, M, KG, V, A, KW, W, HZ, N, NM, RPM, BAR, LMIN, M3H, CEL, L, MIN, H, PCT or a unit of the company",
                             },
                             "choices": {
                                 "type": "array", "minItems": 1, "maxItems": MAX_ATTRIBUTES,

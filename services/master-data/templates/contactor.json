@@ -1,0 +1,13 @@
+{
+  "field": "electrical",
+  "de": "Schütz",
+  "en": "Contactor",
+  "attributes": [
+    "current",
+    "power",
+    "control-voltage",
+    "voltage-type",
+    "main-contacts",
+    "auxiliary-contacts"
+  ]
+}

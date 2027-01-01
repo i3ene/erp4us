@@ -358,7 +358,7 @@ mod tests {
             ),
             (
                 json!({"name": "Druck", "required": true,
-                       "constraint": {"type": "decimal", "unit": "bar"}}),
+                       "constraint": {"type": "decimal", "unit": "psi"}}),
                 "unknown_unit",
             ),
         ] {

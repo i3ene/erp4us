@@ -1,0 +1,8 @@
+{
+  "electrical": {"de": "Elektrotechnik", "en": "Electrical"},
+  "automation": {"de": "Automatisierung", "en": "Automation"},
+  "drives": {"de": "Antriebe", "en": "Drives"},
+  "mechanics": {"de": "Mechanik", "en": "Mechanics"},
+  "fluids": {"de": "Pneumatik und Fluide", "en": "Pneumatics and fluids"},
+  "optics": {"de": "Laser und Optik", "en": "Laser and optics"}
+}

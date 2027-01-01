@@ -1,0 +1,16 @@
+{
+  "field": "drives",
+  "de": "Servoantrieb",
+  "en": "Servo drive",
+  "attributes": [
+    "power",
+    "speed",
+    "torque",
+    "peak-torque",
+    "voltage",
+    "encoder",
+    "brake",
+    "fieldbus",
+    "protection"
+  ]
+}

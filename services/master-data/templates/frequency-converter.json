@@ -1,0 +1,15 @@
+{
+  "field": "drives",
+  "de": "Frequenzumrichter",
+  "en": "Frequency converter",
+  "attributes": [
+    "power",
+    "output-current",
+    "input-voltage-min",
+    "input-voltage-max",
+    "phases",
+    "fieldbus",
+    "mounting",
+    "protection"
+  ]
+}

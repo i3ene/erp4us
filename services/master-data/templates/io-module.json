@@ -1,0 +1,16 @@
+{
+  "field": "automation",
+  "de": "E/A-Baugruppe",
+  "en": "I/O module",
+  "attributes": [
+    "fieldbus",
+    "digital-inputs",
+    "digital-outputs",
+    "analog-inputs",
+    "analog-outputs",
+    "safe",
+    "voltage",
+    "connection",
+    "protection"
+  ]
+}

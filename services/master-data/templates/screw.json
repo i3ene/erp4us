@@ -1,0 +1,14 @@
+{
+  "field": "mechanics",
+  "de": "Schraube",
+  "en": "Screw",
+  "attributes": [
+    "thread",
+    "length",
+    "drive",
+    "strength",
+    "standard",
+    "material",
+    "surface"
+  ]
+}

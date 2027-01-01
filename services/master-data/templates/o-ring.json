@@ -1,0 +1,13 @@
+{
+  "field": "mechanics",
+  "de": "O-Ring",
+  "en": "O-ring",
+  "attributes": [
+    "inner-diameter",
+    "cord-diameter",
+    "material",
+    "hardness",
+    "temperature-min",
+    "temperature-max"
+  ]
+}

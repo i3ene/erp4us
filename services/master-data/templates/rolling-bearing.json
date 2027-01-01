@@ -1,0 +1,14 @@
+{
+  "field": "mechanics",
+  "de": "Wälzlager",
+  "en": "Rolling bearing",
+  "attributes": [
+    "bearing-type",
+    "inner-diameter",
+    "outer-diameter",
+    "width",
+    "sealing",
+    "dynamic-load",
+    "static-load"
+  ]
+}
