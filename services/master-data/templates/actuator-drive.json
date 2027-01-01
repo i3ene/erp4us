@@ -1,0 +1,15 @@
+{
+  "field": "automation",
+  "de": "Stellantrieb",
+  "en": "Valve actuator",
+  "attributes": [
+    "drive-energy",
+    "torque",
+    "force",
+    "stroke",
+    "voltage",
+    "voltage-type",
+    "position-feedback",
+    "protection"
+  ]
+}

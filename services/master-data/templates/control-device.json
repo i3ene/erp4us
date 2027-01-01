@@ -1,0 +1,16 @@
+{
+  "field": "electrical",
+  "de": "Befehlsgerät",
+  "en": "Control device",
+  "attributes": [
+    "actuator",
+    "normally-open",
+    "normally-closed",
+    "latching",
+    "lockable",
+    "illuminated",
+    "voltage",
+    "mounting-diameter",
+    "protection"
+  ]
+}

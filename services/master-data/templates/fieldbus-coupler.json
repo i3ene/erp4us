@@ -1,0 +1,14 @@
+{
+  "field": "automation",
+  "de": "Feldbuskopplung",
+  "en": "Fieldbus coupler",
+  "attributes": [
+    "bus-function",
+    "fieldbus",
+    "ports",
+    "connection",
+    "voltage",
+    "width",
+    "protection"
+  ]
+}
