@@ -219,6 +219,10 @@ const STATES: &[(&str, &str)] = &[
     ("blocked", "blocked"),
     ("obsolete", "obsolete"),
     ("disputed", "disputed"),
+    ("entwurf", "entwurf"),
+    ("entwürf", "entwurf"),
+    ("draft", "draft"),
+    ("drafts", "draft"),
 ];
 
 const NUMBERS: &[(&[&str], u64)] = &[
@@ -272,6 +276,7 @@ const FILLERS: &[&str] = &[
     "are",
     "is",
     "still",
+    "yet",
     "list",
     "show",
     "me",
@@ -490,16 +495,21 @@ fn recognize_on(text: &str, today: Date) -> Option<(Value, Language)> {
         | "was müssen wir ausliefern"
         | "was muss raus"
         | "was geht raus" => "welche offenen aufträge müssen wir liefern",
-        "was kommt" | "was wird geliefert" | "was bekommen wir geliefert" => {
-            "welche offenen bestellungen kommen"
-        }
+        "was kommt"
+        | "was wird geliefert"
+        | "was bekommen wir geliefert"
+        | "welche lieferungen kommen"
+        | "welche lieferungen erwarten wir" => "welche offenen bestellungen kommen",
         "what do we have to deliver" | "what do we have to ship" | "what must we ship" => {
             "which open orders must ship"
         }
-        "what arrives" | "what is arriving" => "which open purchase orders arrive",
+        "what arrives" | "what is arriving" | "which deliveries do we expect" => {
+            "which open purchase orders arrive"
+        }
         other => other,
     }
-    .to_owned();
+    .replace("nicht bezahlt", "unbezahlt")
+    .replace("not paid", "unpaid");
     let padded = format!(" {text} ");
     let (noun, list, language) = NOUNS
         .iter()
@@ -710,6 +720,22 @@ fn code(language: Language) -> &'static str {
     }
 }
 
+/// The owner refuses a list longer than it goes through for one question.
+pub(super) fn too_long(asked: &Value, english: bool) -> String {
+    let known = asked["list"].as_str().and_then(exportable);
+    if english {
+        let name = known.map_or("", |known| known.english);
+        format!(
+            "{name}: more than 10,000 rows, too many to go through here. Narrow them in the list with a filter."
+        )
+    } else {
+        let name = known.map_or("", |known| known.german);
+        format!(
+            "{name}: Das sind mehr als 10.000 Zeilen, zu viele für eine Antwort. Grenze sie in der Liste mit einem Filter ein."
+        )
+    }
+}
+
 /// The number, the sum and, when not everything is shown, how much is.
 pub(super) fn text(table: &Table, english: bool) -> String {
     let arguments = &table.query.arguments;
@@ -753,7 +779,9 @@ pub(super) fn text(table: &Table, english: bool) -> String {
         return if english {
             format!("No {state}{}{of} found{days}.", name.to_lowercase())
         } else {
-            format!("Keine {}{name}{of} gefunden{days}.", state)
+            // "Keine offenen Rechnungen".
+            let state = state.replace("e ", "en ");
+            format!("Keine {state}{name}{of} gefunden{days}.")
         };
     }
     let mut start = state.chars();
@@ -920,6 +948,26 @@ mod tests {
             ("Storniere alle Aufträge", json!(null)),
             ("Überfällige Aufträge", json!(null)),
             ("Artikel", json!(null)),
+            (
+                "Welche Aufträge sind noch Entwürfe?",
+                json!({"list": "orders", "contains": "entwurf"}),
+            ),
+            (
+                "Which quotations are still drafts?",
+                json!({"list": "quotations", "contains": "draft"}),
+            ),
+            (
+                "Welche Rechnungen sind noch nicht bezahlt?",
+                json!({"list": "invoices", "only": "open"}),
+            ),
+            (
+                "Which invoices are not paid yet?",
+                json!({"list": "invoices", "only": "open"}),
+            ),
+            (
+                "Welche Lieferungen erwarten wir morgen?",
+                json!({"list": "purchase_orders", "only": "open", "by": "due", "from": "2026-12-23", "until": "2026-12-23"}),
+            ),
             ("Kunden mit überfälligen Rechnungen", json!(null)),
         ] {
             let found = asked(question).unwrap_or(Value::Null);
@@ -961,6 +1009,13 @@ mod tests {
                 false
             ),
             "Keine Aufträge zu „nord“ gefunden."
+        );
+        assert_eq!(
+            text(
+                &table(json!({"list": "quotations", "only": "open"}), 0, 0),
+                false
+            ),
+            "Keine offenen Angebote gefunden."
         );
     }
 }

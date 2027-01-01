@@ -513,15 +513,20 @@ async fn read_list(
             )));
         }
     }
-    let mut table = typed::find_and_run(
+    let found = typed::find_and_run(
         desk.run.owners,
         tool,
         &Value::Object(arguments),
         desk.run.scope,
         desk.run.bearer,
     )
-    .await?
-    .ok_or(StatusCode::NOT_FOUND)?;
+    .await;
+    if found == Err(StatusCode::UNPROCESSABLE_ENTITY) && tool.spec.name == records::TOOL {
+        return Ok(wrong(
+            "The list has more than 10,000 rows, too many to go through. Look for single records instead.",
+        ));
+    }
+    let mut table = found?.ok_or(StatusCode::NOT_FOUND)?;
     if tool.spec.name == stage::AT_RISK {
         stage::present(&mut table.rows, desk.run.language == Language::German);
     }
