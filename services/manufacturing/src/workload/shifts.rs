@@ -82,19 +82,26 @@ fn named<'a>(shifts: &'a [Shift], ids: &[String]) -> Option<Vec<&'a Shift>> {
         .collect()
 }
 
+/// The minutes a machine is used in these shifts. What two of them share, to hand over, counts
+/// once; the clock goes around, so the morning also shares with the night before.
+fn worked(shifts: &[&Shift]) -> i64 {
+    let inside = |at: i64| {
+        (shifts.iter().filter_map(|own| own.span()))
+            .any(|(from, to)| (at - from).rem_euclid(DAY) < to - from)
+    };
+    let clock: i64 = (0..DAY).map(|at| i64::from(inside(at))).sum();
+    let breaks: i64 = (shifts.iter())
+        .map(|own| i64::from(own.break_minutes))
+        .sum();
+    (clock - breaks).max(0)
+}
+
 /// The hours of a day with these shifts.
 fn hours(shifts: &[Shift], ids: &[String]) -> Result<Decimal, &'static str> {
     const UNKNOWN: &str = "A machine group works in a shift the company does not have";
-    let minutes: i64 = named(shifts, ids)
-        .ok_or(UNKNOWN)?
-        .iter()
-        .filter_map(|own| own.minutes())
-        .sum();
+    let minutes = worked(&named(shifts, ids).ok_or(UNKNOWN)?);
     if ids.iter().collect::<HashSet<_>>().len() < ids.len() {
         return Err("A machine group works once a day in a shift");
-    }
-    if minutes > DAY {
-        return Err("The shifts of a day have up to 24 hours together");
     }
     decimal(minutes * 100 / 60).map_err(|_| UNKNOWN)
 }
@@ -171,16 +178,22 @@ fn spans(group: &Group, shifts: &[Shift], day: Date) -> Option<Vec<Span>> {
         None => &group.shifts.as_ref()?[index(day)],
     };
     let midnight = day.midnight();
-    (named(shifts, ids)?.into_iter())
-        .map(|own| {
-            let (from, to) = own.span()?;
-            Some(Span {
-                from: midnight + Duration::minutes(from),
-                to: midnight + Duration::minutes(to),
-                seconds: own.minutes()? * 60,
-            })
-        })
-        .collect()
+    let mut own: Vec<_> = (named(shifts, ids)?.into_iter())
+        .map(|own| Some((own.span()?, i64::from(own.break_minutes))))
+        .collect::<Option<_>>()?;
+    own.sort_unstable();
+    // The time two shifts share belongs to the earlier one.
+    let mut until = 0;
+    let spans = own.into_iter().map(|((from, to), pause)| {
+        let from = from.max(until);
+        until = until.max(to);
+        Span {
+            from: midnight + Duration::minutes(from),
+            to: midnight + Duration::minutes(to.max(from)),
+            seconds: (to - from - pause).max(0) * 60,
+        }
+    });
+    Some(spans.collect())
 }
 
 /// The clocks on the wall of the company.
@@ -384,6 +397,30 @@ mod tests {
         // A whole shift is not longer than its hours, and nobody works on Sunday.
         assert_eq!(missing(&own, "05T05:00", Some("05T14:00")), [(5, 7.5)]);
         assert_eq!(missing(&own, "03T05:00", Some("04T07:00")), [(4, 1.0)]);
+    }
+
+    #[test]
+    fn what_two_shifts_share_counts_once() {
+        let with = |times: [(&str, &str); 3], used: &[&str]| {
+            let mut own = plant(&weekdays(used), &json!([]));
+            for (own, (from, to)) in own.shifts.iter_mut().zip(times) {
+                (own.from, own.to, own.break_minutes) = (from.into(), to.into(), 0);
+            }
+            own.settle().unwrap();
+            own
+        };
+        let own = with(
+            [("06:00", "14:00"), ("08:00", "16:00"), ("22:00", "06:00")],
+            &[EARLY, LATE],
+        );
+        assert_eq!(own.groups[0].hours[0].to_string(), "10");
+        assert_eq!(missing(&own, "05T09:00", Some("05T15:00")), [(5, 6.0)]);
+        // A quarter of an hour to hand over, around the clock.
+        let own = with(
+            [("06:00", "14:15"), ("14:00", "22:15"), ("22:00", "06:15")],
+            &[EARLY, LATE, NIGHT],
+        );
+        assert_eq!(own.groups[0].hours[0].to_string(), "24");
     }
 
     #[test]

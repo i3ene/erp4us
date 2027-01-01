@@ -292,8 +292,8 @@ struct PlantView {
 #[serde(deny_unknown_fields)]
 struct PutGroups {
     expected_revision: u32,
-    #[serde(default)]
-    shifts: Vec<Shift>,
+    /// Left out, they stay as they are: a program may not know them.
+    shifts: Option<Vec<Shift>>,
     groups: Vec<Group>,
     gap_days: u32,
 }
@@ -509,13 +509,20 @@ async fn save_groups(State(app): State<App>, request: Request) -> Reply<Json<Pla
     if let Some(problem) = put.problem() {
         return Err(invalid(problem));
     }
-    let mut plant = Plant {
-        shifts: put.shifts,
-        groups: put.groups,
-        gap_days: put.gap_days,
-    };
-    plant.settle().map_err(invalid)?;
     structure::within(async {
+        let shifts = match put.shifts {
+            Some(shifts) => shifts,
+            None => match saved_groups(&app, scope).await? {
+                Some(saved) if saved.revision != put.expected_revision => return Err(changed()),
+                saved => saved.map(|own| own.plant.shifts).unwrap_or_default(),
+            },
+        };
+        let mut plant = Plant {
+            shifts,
+            groups: put.groups,
+            gap_days: put.gap_days,
+        };
+        plant.settle().map_err(invalid)?;
         let saved = SavedGroups {
             key: Company::new(scope),
             revision: put.expected_revision + 1,
