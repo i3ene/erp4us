@@ -132,6 +132,11 @@ async fn confirming_an_order_from_a_mail_ties_the_mail_to_the_order() {
     let (_, answer) = gateway.ask(&format!("prepare mail {MAIL}")).await;
     let proposal = &answer["proposal"];
     assert_eq!(proposal["details"]["mail"]["id"], MAIL, "{answer}");
+    let summary = proposal["summary"].as_str().unwrap();
+    assert!(
+        summary.ends_with("The order carries the customer's order number 4500-17."),
+        "{summary}"
+    );
     assert!(owner.requests().iter().all(|r| r.method == "GET"));
 
     let (tenant, organization) = (TENANT.to_string(), ORGANIZATION.to_string());
@@ -154,6 +159,8 @@ async fn confirming_an_order_from_a_mail_ties_the_mail_to_the_order() {
         .filter(|r| r.method == "POST")
         .collect();
     assert_eq!(writes.len(), 2, "the conversion, then the mail");
+    let body: Value = serde_json::from_str(&writes[0].body).unwrap();
+    assert_eq!(body["customer_reference"], "4500-17");
     assert!(writes[1].path.ends_with(&format!("/mail/{MAIL}/assign")));
     assert_eq!(writes[1].headers["authorization"], BEARER);
     let body: Value = serde_json::from_str(&writes[1].body).unwrap();
