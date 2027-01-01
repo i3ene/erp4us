@@ -291,7 +291,9 @@ async fn order(run: &mut Run<'_>, mail: &Value) -> Result<(), StatusCode> {
         Some((_, Some(number))) => {
             let number = number.to_owned();
             let language = run.language;
-            actions::prepare_recognized(Recognized::conversion(number, language), run).await
+            actions::prepare_recognized(Recognized::conversion(number, language), run).await?;
+            ordered_as(run, mail);
+            Ok(())
         }
         _ => {
             run.say(
@@ -300,6 +302,22 @@ async fn order(run: &mut Run<'_>, mail: &Value) -> Result<(), StatusCode> {
             );
             Ok(())
         }
+    }
+}
+
+/// The customer's own number for the order goes with it, as far as Sales takes it.
+fn ordered_as(run: &mut Run<'_>, mail: &Value) {
+    let number = (mail["analysis"]["customer_order_number"].as_str())
+        .map(str::trim)
+        .filter(|number| (1..=60).contains(&number.chars().count()))
+        .filter(|number| !number.chars().any(char::is_control));
+    let body = (run.prepared.as_mut()).and_then(|prepared| prepared.body.as_object_mut());
+    if let (Some(number), Some(body)) = (number, body) {
+        body.insert("customer_reference".into(), number.into());
+        run.say(
+            format!("The order carries the customer's order number {number}."),
+            format!("Auf dem Auftrag steht die Bestellnummer des Kunden: {number}."),
+        );
     }
 }
 
