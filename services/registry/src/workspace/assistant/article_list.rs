@@ -1,7 +1,7 @@
 //! Several new Articles as one proposal: the list goes through the same check as a spreadsheet the
 //! person uploads, and one confirmation applies it. An Article that exists only gets the class,
-//! attributes and tags the list names, and how it is bought: supplier, purchase price and lead
-//! time. Everything else stays as it is.
+//! attributes and tags the list names, how it is bought (supplier, purchase price and lead time)
+//! and a new name given as such. Everything else stays as it is.
 use super::{
     Kind, Prepared,
     process::{Run, text},
@@ -16,11 +16,13 @@ use std::{collections::BTreeMap, fmt::Write as _};
 /// As many as one bill of materials has lines.
 pub(super) const MAX_ARTICLES: usize = 100;
 
-/// One new Article: its number, its name and what is known about it.
+/// One Article: its number, its name and what is known about it. Only `rename` changes the name of
+/// one that exists; another spelling in `name` does not.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Listed {
     pub(super) sku: String,
     pub(super) name: String,
+    pub(super) rename: Option<String>,
     pub(super) facts: ArticleFacts,
 }
 
@@ -125,18 +127,31 @@ pub(super) async fn prepare(
         match existing(run, &sku).await? {
             // A paper is read for new Articles; what it says about others is not a change.
             Some(found)
-                if article.facts.describes() || source.is_none() && article.facts.buys() =>
+                if article.facts.describes()
+                    || source.is_none() && (article.facts.buys() || article.rename.is_some()) =>
             {
+                let name = text(&found["name"]).unwrap_or_default().to_owned();
                 stored.insert(sku.clone(), found["commercial"].clone());
                 described.push(Listed {
                     sku,
-                    name: text(&found["name"]).unwrap_or_default().to_owned(),
+                    rename: article.rename.filter(|new| *new != name),
+                    name,
                     facts: article.facts,
                 });
             }
             Some(_) => known.push(sku),
-            None if article.name.is_empty() => nameless.push(sku),
-            None => fresh.push(Listed { sku, ..article }),
+            None => match Some(article.name)
+                .filter(|name| !name.is_empty())
+                .or(article.rename)
+            {
+                Some(name) => fresh.push(Listed {
+                    sku,
+                    name,
+                    rename: None,
+                    facts: article.facts,
+                }),
+                None => nameless.push(sku),
+            },
         }
     }
     if !wrong.is_empty() {
@@ -210,6 +225,7 @@ pub(super) async fn prepare(
         let Listed {
             sku,
             name,
+            rename,
             mut facts,
         } = article;
         let mut row = BTreeMap::from([("sku", sku.clone())]);
@@ -238,6 +254,10 @@ pub(super) async fn prepare(
         }
         if index >= created {
             seen.insert("existing".into(), json!(true));
+            if let Some(new) = rename {
+                seen.insert("new_name".into(), json!(new));
+                row.insert("name", new);
+            }
             if facts.sales_price.is_some() {
                 priced_for_sale.push(sku.clone());
             }
@@ -468,6 +488,12 @@ pub(super) async fn prepare(
         );
     }
     stays.say(run);
+    let renamed: Vec<String> = shown
+        .iter()
+        .filter(|article| article["new_name"].is_string())
+        .filter_map(|article| text(&article["sku"]).map(str::to_owned))
+        .collect();
+    say_renamed(run, &renamed).await;
     let mut details = json!({
         "import": {"id": id, "kind": import["kind"]},
         "counts": check["counts"],
@@ -484,6 +510,63 @@ pub(super) async fn prepare(
         details,
     });
     Ok(())
+}
+
+/// What a new name does to an Article that is in use: its number stays, and so does what was
+/// written under the old name. Names the assemblies that contain it, where the person may see them.
+async fn say_renamed(run: &mut Run<'_>, skus: &[String]) {
+    if skus.is_empty() {
+        return;
+    }
+    run.say(
+        "Only the name changes. Papers and bills of materials already written keep the old one. \
+         A different part needs its own number."
+            .to_owned(),
+        "Nur die Bezeichnung ändert sich. Schon geschriebene Belege und Stücklisten behalten die \
+         alte. Ein anderes Teil braucht eine eigene Nummer."
+            .to_owned(),
+    );
+    let mut used = Vec::new();
+    for sku in skus {
+        let path = format!("/v1/manufacturing/where-used/{sku}?mode=direct&limit=100");
+        let found = run
+            .owners
+            .get(Owner::Manufacturing, &path, run.scope, run.bearer)
+            .await;
+        // Without the right to read them the proposal says nothing about them.
+        let Ok(Some(found)) = found else { continue };
+        let assemblies = assemblies(&found);
+        if !assemblies.is_empty() {
+            used.push(format!("{sku} ({assemblies})"));
+        }
+    }
+    if !used.is_empty() {
+        let list = used.join("; ");
+        run.say(
+            format!("Already used in assemblies: {list}."),
+            format!("Schon in Baugruppen verwendet: {list}."),
+        );
+    }
+}
+
+/// The first assemblies by number, each once.
+fn assemblies(found: &Value) -> String {
+    const NAMED: usize = 3;
+    let mut skus: Vec<&str> = found["items"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|item| text(&item["parent"]["sku"]))
+        .collect();
+    skus.sort_unstable();
+    skus.dedup();
+    let more = skus.len().saturating_sub(NAMED);
+    skus.truncate(NAMED);
+    let mut list = skus.join(", ");
+    if more > 0 {
+        let _ = write!(list, ", +{more}");
+    }
+    list
 }
 
 fn counted(articles: &[&Value], one: &str, several: &str) -> String {

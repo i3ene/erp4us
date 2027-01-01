@@ -14,7 +14,7 @@ pub(crate) use articles::unit;
 use crate::{
     classification::{CLASSIFICATION_ASSIGN, Change},
     domain::Scope,
-    http::{SeesPurchasePrices, authorize, problem, unavailable},
+    http::{ARTICLE_RENAME, SeesPurchasePrices, authorize, problem, unavailable},
     store::Store,
     tags::TAG_ASSIGN,
 };
@@ -46,13 +46,14 @@ pub(crate) const MAX_ROWS: usize = 2000;
 /// An apply that stopped half way (a restart) may be taken over after this long.
 const STALE_APPLY: Duration = Duration::from_secs(10 * 60);
 
-/// What the person may set through a file besides names and prices.
+/// What the person may set through a file besides prices and the names of new Articles.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Rights {
     pub(crate) purchase_prices: bool,
     pub(crate) classify: bool,
     pub(crate) tag: bool,
     pub(crate) units: bool,
+    pub(crate) rename: bool,
 }
 
 impl Rights {
@@ -64,6 +65,7 @@ impl Rights {
             classify: may(CLASSIFICATION_ASSIGN),
             tag: may(TAG_ASSIGN),
             units: may(UNIT_ROLES_WRITE),
+            rename: may(ARTICLE_RENAME),
         }
     }
 }

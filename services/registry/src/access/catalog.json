@@ -202,7 +202,7 @@
     {"id": "engineering", "name": "Engineering", "de": "Konstruktion", "permissions": [
       "registry.working-time.record",
       "manufacturing.plan.read", "manufacturing.bom-revision.draft",
-      "master-data.article.read", "master-data.article.register", "master-data.article.rename",
+      "master-data.article.read", "master-data.article.register",
       "master-data.article-commercial.write", "master-data.article-unit-roles.read", "master-data.article-unit-roles.write",
       "master-data.article-image.read", "master-data.classification.read", "master-data.classification.assign", "master-data.unit.read", "master-data.tag.read",
       "master-data.purchase-price.read", "master-data.partner.read", "inventory.reservation.read",

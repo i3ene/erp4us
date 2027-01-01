@@ -163,6 +163,13 @@ fn read(seen: &super::support::Seen) -> (u16, Value) {
             200,
             json!({"article_id": ORDER_ID, "sku": "NM-2000", "name": "Spare", "revision": 1}),
         ),
+        "/v1/manufacturing/where-used/NM-1000?mode=direct&limit=100" => (
+            200,
+            json!({"items": [
+                {"relation": "direct", "parent": {"sku": "LINE-2", "revision": "1.0"}},
+                {"relation": "direct", "parent": {"sku": "LINE-1", "revision": "1.1"}},
+                {"relation": "direct", "parent": {"sku": "LINE-1", "revision": "1.0"}}]}),
+        ),
         "/v1/articles:find-by-sku?sku=NM-3000" => (
             200,
             json!({"article_id": SHIPPED_ORDER_ID, "sku": "NM-3000", "name": "Seal kit",
@@ -456,6 +463,17 @@ async fn owners(refuse: Arc<AtomicBool>) -> Mock {
                                  "changes": ["attributes"],
                                  "attributes": [{"name": "Nennleistung", "before": "1.5 KW",
                                                  "after": "2 KW"}]}]}}),
+                );
+            }
+            if seen.body.contains("Antriebseinheit") {
+                return Reply::json(
+                    201,
+                    &json!({"id": IMPORT_ID, "kind": "articles", "status": "checked",
+                        "ignored_columns": [], "result": null, "check": {
+                            "counts": {"new": 0, "changed": 1, "unchanged": 0, "error": 0,
+                                       "created": 0, "updated": 0},
+                            "rows": [{"row": 2, "key": "NM-1000", "status": "changed",
+                                      "changes": ["name"]}]}}),
                 );
             }
             if seen.body.contains("SUP-WORKS\",\"9") {
@@ -802,7 +820,9 @@ async fn what_waits_for_the_person_is_not_prepared_a_second_time() {
 async fn prepared(command: &str, arguments: &Value) -> Value {
     let owner = owners(Arc::default()).await;
     let model = scripted(vec![tool(command, arguments), super::done("Was noch?")]).await;
-    let setup = Setup::new();
+    let mut setup = Setup::new();
+    // All proposal tools at once, with room for a second step.
+    setup.max_input_tokens = 12_000;
     let gateway = Gateway::start_with_config(
         &WRITERS,
         config(&owner, Some(setup.model(model.addr))),
@@ -1859,4 +1879,27 @@ async fn an_existing_article_gets_its_supplier_price_and_lead_time() {
     let summary = proposal["summary"].as_str().unwrap();
     assert!(!summary.contains("noch niemand"), "{summary}");
     assert!(summary.contains("Verkaufspreise vorhandener"), "{summary}");
+}
+
+#[tokio::test]
+async fn an_article_in_use_is_renamed_only_as_asked_and_says_where_it_is_used() {
+    let list = json!({"articles": [{"sku": "NM-1000", "new_name": "Antriebseinheit"}]});
+    let body = prepared("propose_articles", &list).await;
+    let proposal = &body["proposal"];
+    let shown = &proposal["details"]["articles"][0];
+    assert_eq!(shown["name"], "Machine NM", "{body}");
+    assert_eq!(shown["new_name"], "Antriebseinheit");
+    let summary = proposal["summary"].as_str().unwrap();
+    assert!(summary.contains("NM-1000 (LINE-1, LINE-2)"), "{summary}");
+    assert!(summary.contains("behalten die alte"), "{summary}");
+
+    // Another spelling beside other facts is no new name, and neither is the name it has.
+    for article in [
+        json!({"sku": "NM-1000", "name": "Antriebseinheit"}),
+        json!({"sku": "NM-1000", "new_name": "Machine NM"}),
+    ] {
+        let body = prepared("propose_articles", &json!({"articles": [article]})).await;
+        let shown = &body["proposal"]["details"]["articles"][0];
+        assert!(shown["new_name"].is_null(), "{body}");
+    }
 }

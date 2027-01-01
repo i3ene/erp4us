@@ -231,6 +231,14 @@ def main():
                            f"{shelf};Synthetic clamp;5;4;R2\n{shelf};Synthetic clamp;7;1;R3\n".encode(), CSV)
     assert statuses(check["check"]) == {2: "new", 3: "unchanged", 4: "error"}, check
     assert statuses(apply(check["id"])[2]["result"]) == {2: "created", 3: "unchanged", 4: "error"}
+    # Another name is for who may rename Articles, also through a file; the same name passes.
+    keeper = {"bearer": token(subject="synthetic-article-describer")}
+    status, check = upload(f"sku,name\n{shelf},Synthetic bracket\n".encode(), CSV, **keeper)
+    [refused] = check["check"]["rows"]
+    assert refused["errors"] == [
+        "name: this Article exists under another name, and you may not rename Articles"], refused
+    status, check = upload(f"sku,name\n{shelf},Synthetic clamp\n".encode(), CSV, **keeper)
+    assert statuses(check["check"]) == {2: "unchanged"}, check
     # Who may not see purchase prices is told so per row, also for the price that is stored, and
     # imports the rest without the column; the stored price stays.
     clerk = {"bearer": token(subject="synthetic-article-clerk")}

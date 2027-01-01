@@ -60,6 +60,8 @@ pub(crate) const COLUMNS: &[&str] = &[
 const PURCHASE_PRICE_REFUSED: &str =
     "purchase_price: you may not see or change purchase prices; leave this column out";
 
+const RENAME_REFUSED: &str =
+    "name: this Article exists under another name, and you may not rename Articles";
 const UNITS_REFUSED: &str =
     "stock_unit: you may not set the units of an article; leave this column out";
 const CLASSES_REFUSED: &str =
@@ -1003,6 +1005,10 @@ pub(crate) async fn run(
                 continue;
             }
         };
+        if !rights.rename && current.is_some_and(|current| current.name != wanted.name) {
+            reports.push(Report::error(number, &sku, vec![RENAME_REFUSED.to_owned()]));
+            continue;
+        }
         let price = |facts: Option<&Facts>| facts?.sales_price.clone();
         let sales_price =
             current.and_then(|_| Shift::between(price(stored), price(facts.as_ref())));
@@ -1079,6 +1085,7 @@ mod tests {
             classify: true,
             tag: true,
             units: true,
+            rename: true,
         };
         wanted(&row(cells), None, None, &suppliers(), &units, rights)
     }
@@ -1241,6 +1248,7 @@ mod tests {
             classify: true,
             tag: true,
             units: false,
+            rename: true,
         };
         assert_eq!(units(None, rights), Err(UNITS_REFUSED.to_owned()));
         assert_eq!(units(Some("M"), rights), Ok("M".to_owned()));
@@ -1296,6 +1304,7 @@ mod tests {
                 classify: true,
                 tag: true,
                 units: true,
+                rename: true,
             };
             let row = row(&[&[("sku", "PRT-1")][..], cells].concat());
             wanted(&row, Some(&article), Some("EA"), &suppliers(), &[], rights)

@@ -576,7 +576,7 @@ def initialize():
             for subject, actor, scopes, permissions in (
                 ("synthetic-doc-author", "7a1c2b3d-4e5f-4a60-8b71-92a3b4c5d601",
                  ((TENANT, ORGANIZATION), (TENANT, OTHER_ORGANIZATION), (OTHER_TENANT, ORGANIZATION)),
-                 [*DOCUMENT_WRITE_PERMISSIONS, "master-data.article.read", "master-data.article.rename"]),
+                 [*DOCUMENT_WRITE_PERMISSIONS, "master-data.article.read", "master-data.article.register"]),
                 ("synthetic-doc-reader", "7a1c2b3d-4e5f-4a60-8b71-92a3b4c5d602",
                  ((TENANT, ORGANIZATION),),
                  ["documents.document.read", "documents.version.read", "master-data.article.read"]),
@@ -591,7 +591,7 @@ def initialize():
                 ("synthetic-doc-clerk", "7a1c2b3d-4e5f-4a60-8b71-92a3b4c5d606",
                  ((TENANT, ORGANIZATION),),
                  [*DOCUMENT_WRITE_PERMISSIONS, "documents.inbox.manage", "master-data.article.read",
-                  "master-data.article.rename"]),
+                  "master-data.article.register"]),
             )
         },
         **{subject: {"actor_id": actor, "grants": [
