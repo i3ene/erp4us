@@ -2263,6 +2263,10 @@ paths:
           description: The order one of whose shipments has this delivery note.
           schema: { type: string, pattern: '^DN-[0-9]{8,19}$' }
         - in: query
+          name: customer_reference
+          description: Orders with this number of the customer, as saved or in capital letters.
+          schema: { $ref: '#/components/schemas/CustomerReference' }
+        - in: query
           name: for_instance_id
           description: Orders for this delivered product.
           schema: { $ref: '#/components/schemas/DirectoryUuid' }
@@ -2330,6 +2334,10 @@ paths:
           name: delivery_note_number
           description: The order one of whose shipments has this delivery note.
           schema: { type: string, pattern: '^DN-[0-9]{8,19}$' }
+        - in: query
+          name: customer_reference
+          description: Orders with this number of the customer, as saved or in capital letters.
+          schema: { $ref: '#/components/schemas/CustomerReference' }
         - in: query
           name: for_instance_id
           description: Orders for this delivered product.

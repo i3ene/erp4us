@@ -1,6 +1,6 @@
 use crate::{
     READ, Sales,
-    domain::valid_sku,
+    domain::{valid_reference, valid_sku},
     scope, storage,
     store::directory::{CombinedEntry, Cursor, Entry, Filter},
 };
@@ -23,6 +23,8 @@ pub(crate) struct Search<C> {
     sku: Option<String>,
     /// The order a delivery note belongs to.
     delivery_note_number: Option<String>,
+    /// Orders with the customer's own order number.
+    customer_reference: Option<String>,
     /// Orders carrying this tag (any case); like the other filters, alone.
     tag: Option<String>,
     /// Orders for this delivered product.
@@ -89,7 +91,9 @@ impl<C> Search<C> {
             || self
                 .delivery_note_number
                 .as_deref()
-                .is_some_and(|number| !valid_note(number));
+                .is_some_and(|number| !valid_note(number))
+            || (self.customer_reference.as_deref())
+                .is_some_and(|reference| !valid_reference(reference));
         if malformed {
             return Err(StatusCode::BAD_REQUEST);
         }
@@ -100,6 +104,7 @@ impl<C> Search<C> {
             self.customer_code.map(Filter::CustomerCode),
             self.sku.map(Filter::Sku),
             self.delivery_note_number.map(Filter::DeliveryNote),
+            self.customer_reference.map(Filter::CustomerReference),
             self.for_instance_id.map(Filter::ForInstance),
             self.to_bill
                 .and_then(|wanted| wanted.then_some(Filter::ToBill)),

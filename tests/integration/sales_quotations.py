@@ -391,7 +391,7 @@ def convert_multi_line(path, accepted):
     offer = accepted["offer"]
     # Without a date of its own the order keeps the date the customer asked for.
     command = {"expected_revision": 3, "command_id": str(uuid4()), "order_id": str(uuid4()),
-               "customer_reference": "4500012345"}
+               "customer_reference": "BE-4500012345"}
     past = {**command, "delivery_date": "2000-01-01"}
     status, _, problem = sales(path + "/conversion", past)
     assert status == 422 and is_problem(problem, 422)
@@ -402,7 +402,14 @@ def convert_multi_line(path, accepted):
     assert sales(path + "/conversion", command)[0:3:2] == (200, order)
     assert sales(path + "/conversion", {**command, "delivery_date": "2099-03-16"})[0] == 409
     assert sales(path + "/conversion", {**command, "customer_reference": "4500012346"})[0] == 409
-    assert order["customer_reference"] == "4500012345"
+    assert order["customer_reference"] == "BE-4500012345"
+    # The customer names their own number, in capital letters or not.
+    for typed, found in (("BE-4500012345", True), ("be-4500012345", True), ("BE-45000", False)):
+        for directory in ("order-directory", "order-directory/combined"):
+            status, _, page = sales(f"/v1/sales/{directory}?customer_reference={typed}")
+            assert status == 200, status
+            assert (order["id"] in [row["order"]["id"] for row in page["items"]]) is found, typed
+    assert sales("/v1/sales/order-directory?customer_reference=")[0] == 400
     assert order["status"] == "confirmed" and order["revision"] == 2 and "line" not in order
     assert order["delivery_date"] == "2099-03-15"
     assert [{**line, "id": None} for line in order["lines"]] == [
