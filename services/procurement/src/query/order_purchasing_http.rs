@@ -339,6 +339,8 @@ struct ListQuery {
     overdue: Option<bool>,
     unconfirmed: Option<bool>,
     purchase_order_number: Option<String>,
+    /// The supplier's own number for the order, from its confirmation.
+    supplier_reference: Option<String>,
     /// Only orders with a line of this article.
     sku: Option<String>,
     /// Only orders carrying this tag (any case).
@@ -413,6 +415,8 @@ async fn list(
             .purchase_order_number
             .as_deref()
             .is_some_and(|number| !purchase_order_number(number))
+        || (query.supplier_reference.as_deref())
+            .is_some_and(|reference| !valid_reference(reference))
         || query
             .sku
             .as_deref()
@@ -432,6 +436,7 @@ async fn list(
     };
     let selection = Selection {
         purchase_order_number: query.purchase_order_number,
+        supplier_reference: query.supplier_reference,
         sku: query.sku,
         ids,
         sales_order_id: query.sales_order_id.as_deref().map(id).transpose()?,

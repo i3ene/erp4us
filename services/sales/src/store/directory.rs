@@ -15,6 +15,7 @@ const NUMBER: &str = "confirmation.order_number";
 const CUSTOMER_ID: &str = "draft.customer.id";
 const CUSTOMER_CODE: &str = "draft.customer.code";
 const FOR_INSTANCE: &str = "draft.for_instance_id";
+const CUSTOMER_REFERENCE: &str = "draft.customer_reference";
 /// Every path an article code can have; orders stored with one line used `draft.line`.
 const SKU: [&str; 2] = ["draft.lines.sku", "draft.line.sku"];
 
@@ -28,6 +29,8 @@ pub(crate) enum Filter {
     Sku(String),
     /// The delivery note of one of the order's shipments.
     DeliveryNote(String),
+    /// The customer's own order number.
+    CustomerReference(String),
     /// Orders for this delivered product.
     ForInstance(Uuid),
     /// Orders with something delivered or done that is not billed yet; the company's own
@@ -147,6 +150,11 @@ fn search(scope: Scope, filter: Option<&Filter>) -> Document {
         Some(Filter::CustomerId(value)) => query.insert(CUSTOMER_ID, value.to_string()),
         Some(Filter::CustomerCode(value)) => query.insert(CUSTOMER_CODE, value),
         Some(Filter::DeliveryNote(value)) => query.insert("shipments.delivery_note_number", value),
+        // People type po-77 for PO-77.
+        Some(Filter::CustomerReference(value)) => query.insert(
+            CUSTOMER_REFERENCE,
+            doc! { "$in": [value, value.to_uppercase()] },
+        ),
         Some(Filter::ForInstance(value)) => query.insert(FOR_INSTANCE, value.to_string()),
         Some(Filter::Sku(value)) => query.insert(
             "$or",
@@ -168,7 +176,7 @@ pub(super) async fn create_indexes(orders: &Collection<SavedOrder>) -> Result<()
                 .build(),
         )
         .build();
-    let searches = [CUSTOMER_ID, CUSTOMER_CODE, FOR_INSTANCE]
+    let searches = [CUSTOMER_ID, CUSTOMER_CODE, FOR_INSTANCE, CUSTOMER_REFERENCE]
         .into_iter()
         .chain(SKU)
         .map(|field| {

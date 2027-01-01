@@ -356,8 +356,9 @@ def service_order(customer, prices):
         "amount": amount, "currency": "EUR", "per": {"value": "1", "unit": "LS"}}} for amount in prices]
     order_id, product = str(uuid4()), str(uuid4())
     status, _, order = sales(ORDERS, {"id": order_id, "offer": {"customer_id": customer["id"], "lines": lines},
-                                      "for_instance_id": product})
+                                      "for_instance_id": product, "customer_reference": "4500012345"})
     assert status == 201 and order["for_instance_id"] == product, (status, order)
+    assert order["customer_reference"] == "4500012345", order
     listed = sales(f"/v1/sales/order-directory/combined?for_instance_id={product}")[2]["items"]
     assert [item["order"]["id"] for item in listed] == [order_id], listed
     status, _, order = sales(f"{ORDERS}/{order_id}/confirmation", command(expected_revision=order["revision"]))

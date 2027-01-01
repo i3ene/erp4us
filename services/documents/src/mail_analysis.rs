@@ -49,7 +49,7 @@ const BATCH: i64 = 5;
 /// Attempts of a mail while the model is unreachable or slow.
 const MAX_ATTEMPTS: i32 = 3;
 const MAX_SUMMARY_CHARS: usize = 240;
-/// Requested lines taken from the model's answer to a customer's request.
+/// Lines taken from the model's answer to a customer's request or order.
 const MAX_LINES: usize = 20;
 /// About two bytes of mail text per token, which errs on the safe side for German.
 const BYTES_PER_TOKEN: usize = 2;
@@ -546,9 +546,9 @@ summary is one plain sentence of at most 160 characters, in the language the mai
 in, saying what the sender wants.\n\
 customer_order_number is the customer's own order number exactly as written in the mail, for \
 customer_order and order_change only; otherwise null.\n\
-lines is, for customer_request only, what the customer asks a price for: a list of at most 20 \
-objects {\"quantity\": whole number, \"article\": the article number or name exactly as \
-written in the mail}; otherwise [].";
+lines is, for customer_request and customer_order only, what the customer asks a price for or \
+orders: a list of at most 20 objects {\"quantity\": whole number, \"article\": the article \
+number or name exactly as written in the mail}; otherwise [].";
 
 impl Analyzer {
     pub(crate) fn from_env() -> io::Result<Option<Self>> {
@@ -784,7 +784,10 @@ fn read_answer(text: &str, mail: &str) -> Result<Answer, Failure> {
         .filter(|_| mail_type.customer_order())
         .and_then(|number| order_token(number.trim()))
         .filter(|number| upper.contains(number.as_str()));
-    let lines = if mail_type == MailType::CustomerRequest {
+    let lines = if matches!(
+        mail_type,
+        MailType::CustomerRequest | MailType::CustomerOrder
+    ) {
         checked_lines(&raw.lines, mail)
     } else {
         Vec::new()
@@ -1201,7 +1204,7 @@ mod tests {
     fn takes_only_checked_values_from_the_model() {
         let mail = "Bestellung 4500-1234\nBitte liefern Sie 5 Motoren.";
         let answer = read_answer(
-            "```json\n{\"type\":\"customer_order\",\"priority\":\"normal\",\"summary\":\"Kunde bestellt\\n5 Motoren <b>\",\"customer_order_number\":\"4500-1234\",\"extra\":1}\n```",
+            "```json\n{\"type\":\"customer_order\",\"priority\":\"normal\",\"summary\":\"Kunde bestellt\\n5 Motoren <b>\",\"customer_order_number\":\"4500-1234\",\"lines\":[{\"quantity\":5,\"article\":\"Motoren\"},{\"quantity\":1,\"article\":\"XX-9\"}],\"extra\":1}\n```",
             mail,
         )
         .expect("usable");
@@ -1212,7 +1215,11 @@ mod tests {
                 priority: Priority::Normal,
                 summary: Some("Kunde bestellt 5 Motoren b".into()),
                 customer_order_number: Some("4500-1234".into()),
-                lines: Vec::new(),
+                // What is ordered, without the article the mail does not name.
+                lines: vec![RequestedLine {
+                    quantity: 5,
+                    article: "Motoren".into()
+                }],
             }
         );
         // A request's lines: whole quantities and articles the mail names, nothing invented.

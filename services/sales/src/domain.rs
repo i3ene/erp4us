@@ -133,6 +133,9 @@ pub(crate) struct CreateFromOffer {
         with = "uuid::serde::hyphenated::option"
     )]
     pub for_instance_id: Option<Uuid>,
+    /// The customer's own number for the order.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub customer_reference: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
@@ -163,6 +166,7 @@ impl CreateDraft {
                     !input.offer.lines.is_empty()
                         && input.offer.customer_id.is_some()
                         && input.for_instance_id.is_none_or(|id| !id.is_nil())
+                        && (input.customer_reference.as_deref()).is_none_or(valid_reference)
                         && input.offer.is_valid()
                 }
                 Self::Product(input) => {
@@ -177,6 +181,13 @@ impl CreateDraft {
     pub(crate) fn for_instance_id(&self) -> Option<Uuid> {
         match self {
             Self::Offer(input) => input.for_instance_id,
+            Self::Product(_) => None,
+        }
+    }
+
+    pub(crate) fn customer_reference(&self) -> Option<String> {
+        match self {
+            Self::Offer(input) => input.customer_reference.clone(),
             Self::Product(_) => None,
         }
     }
@@ -1463,6 +1474,7 @@ mod tests {
                 "delivery_date": "2027-01-15",
             },
             "for_instance_id": Uuid::new_v4(),
+            "customer_reference": "4500012345",
         });
         let input: CreateDraft = serde_json::from_value(body.clone()).unwrap();
         assert!(input.is_valid());
@@ -1488,8 +1500,10 @@ mod tests {
         .unwrap();
         let offer = Offer::new(&input.offer(), customer, &[article]).unwrap();
         let order = Draft::new(input.id(), &offer, "2026-12-22T09:00:00Z".into())
-            .for_instance(input.for_instance_id());
+            .for_instance(input.for_instance_id())
+            .ordered_as(input.customer_reference());
         assert_eq!(order.delivery_date(), Some("2027-01-15"));
+        assert_eq!(order.customer_reference(), Some("4500012345"));
         assert_eq!(
             serde_json::to_value(&order).unwrap()["for_instance_id"],
             body["for_instance_id"]
@@ -1497,13 +1511,20 @@ mod tests {
         assert_eq!(order.offer().total_amount().minor_units(), 4650);
         assert!(order.source_quotation().is_none());
 
-        let mut nowhere = body.clone();
-        nowhere["for_instance_id"] = json!(Uuid::nil());
-        assert!(
-            !serde_json::from_value::<CreateDraft>(nowhere)
-                .unwrap()
-                .is_valid()
-        );
+        for (field, wrong) in [
+            ("for_instance_id", json!(Uuid::nil())),
+            ("customer_reference", json!("")),
+            ("customer_reference", json!("4".repeat(61))),
+        ] {
+            let mut body = body.clone();
+            body[field] = wrong;
+            assert!(
+                !serde_json::from_value::<CreateDraft>(body)
+                    .unwrap()
+                    .is_valid(),
+                "{field}"
+            );
+        }
         let mut empty = body;
         empty["offer"]["lines"] = json!([]);
         assert!(

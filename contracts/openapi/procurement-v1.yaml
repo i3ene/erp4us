@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Not Another Business System — Procurement drafts
-  version: 2.0.0
+  version: 2.1.0
   description: Propose and keep purchase orders from sales-order needs, reorder points and stated stock orders as drafts per supplier, issue, cancel and record supplier confirmations; save non-binding manual drafts and supplier quotes; receive supplier invoices. This API does not contact suppliers or receive goods. Refusals (409) of purchase order commands are application/problem+json whose type is https://notbs.org/problems/ followed by a stable code (for example procurement-purchase-order-not-issuable) and whose detail says in English what to change.
 security:
   - AccessToken: []
@@ -555,6 +555,7 @@ paths:
         - { in: query, name: overdue, schema: { type: boolean, default: false } }
         - { in: query, name: unconfirmed, schema: { type: boolean, default: false } }
         - { in: query, name: purchase_order_number, schema: { $ref: '#/components/schemas/PurchaseOrderNumber' } }
+        - { in: query, name: supplier_reference, description: 'Only orders whose latest supplier confirmation has this number, as saved or in capital letters.', schema: { $ref: '#/components/schemas/SupplierReference' } }
         - { in: query, name: sku, description: Only orders with a line of this article., schema: { $ref: '#/components/schemas/Sku' } }
         - { in: query, name: tag, schema: { $ref: '../schemas/record-tags-v1.json#/$defs/TagFilter' } }
         - { in: query, name: after, schema: { $ref: '#/components/schemas/CanonicalId' } }

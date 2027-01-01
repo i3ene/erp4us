@@ -632,6 +632,8 @@ pub(crate) struct Selection {
     pub overdue: bool,
     pub unconfirmed: bool,
     pub purchase_order_number: Option<String>,
+    /// The supplier's own number for the order, from its confirmation.
+    pub supplier_reference: Option<String>,
     /// Only orders with a line of this article.
     pub sku: Option<String>,
     /// Only these orders, such as the ones carrying a tag.
@@ -917,6 +919,7 @@ impl Store {
                 index(doc! {"tenantId": 1, "organizationId": 1, "forSalesOrderId": 1, "_id": 1}),
                 index(doc! {"tenantId": 1, "organizationId": 1, "state": 1, "expectedDate": 1}),
                 index(doc! {"tenantId": 1, "organizationId": 1, "supplier.id": 1, "_id": 1}),
+                index(doc! {"tenantId": 1, "organizationId": 1, "confirmed.supplierReference": 1}),
                 index(doc! {"tenantId": 1, "organizationId": 1, "createdAt": -1, "_id": -1}),
                 index(doc! {"tenantId": 1, "organizationId": 1, "state": 1, "confirmedDate": 1}),
                 index(doc! {"tenantId": 1, "organizationId": 1, "issued.number": 1}),
@@ -1521,6 +1524,13 @@ impl Store {
         }
         if let Some(number) = &selection.purchase_order_number {
             filter.insert("issued.number", number);
+        }
+        if let Some(reference) = &selection.supplier_reference {
+            // People type ab-77 for AB-77.
+            filter.insert(
+                "confirmed.supplierReference",
+                doc! {"$in": [reference, reference.to_uppercase()]},
+            );
         }
         if let Some(sku) = &selection.sku {
             filter.insert("lines.sku", sku);

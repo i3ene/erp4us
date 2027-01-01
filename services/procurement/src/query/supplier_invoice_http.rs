@@ -245,6 +245,7 @@ async fn named_order(
         overdue: false,
         unconfirmed: false,
         purchase_order_number: Some(number),
+        supplier_reference: None,
         sku: None,
         ids: None,
         after: None,
