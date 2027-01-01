@@ -880,6 +880,16 @@ async fn current(
     Ok(record)
 }
 
+/// What approving leads to: with nothing left to pay, such as after a payment in advance, the
+/// invoice is settled at once instead of staying open.
+fn once_approved(invoice: &Invoice) -> Status {
+    if invoice.totals.due.is_zero() {
+        Status::Paid
+    } else {
+        Status::Approved
+    }
+}
+
 async fn approve(
     State(api): State<Api>,
     Extension(invoices): Extension<Invoices>,
@@ -896,7 +906,9 @@ async fn approve(
     bounded(&api.operations.clone(), deadline, async move {
         let store = invoices.store.clone();
         let record = store.get(scope, invoice).await?;
-        if record.status == Status::Approved && record.revision == command.expected_revision + 1 {
+        if record.status == once_approved(&record.invoice)
+            && record.revision == command.expected_revision + 1
+        {
             return Ok(view(StatusCode::OK, &record)); // a retry
         }
         let mut record = current(&store, scope, invoice, command.expected_revision).await?;
@@ -933,7 +945,7 @@ async fn approve(
         before(deadline)?;
         record.check = check;
         record.revision += 1;
-        record.status = Status::Approved;
+        record.status = once_approved(&record.invoice);
         record.decision = Some(Decision {
             step,
             status: Status::Approved,
@@ -1045,8 +1057,8 @@ mod tests {
 
     #[test]
     fn an_unpaid_invoice_gets_overdue_and_a_credit_note_never() {
-        let overdue = |kind: &str, today: Date| {
-            let record: Record = serde_json::from_value(serde_json::json!({
+        let record = |kind: &str, due: &str| -> Record {
+            serde_json::from_value(serde_json::json!({
                 "_id": Uuid::from_u128(1), "tenant_id": "", "organization_id": "",
                 "schema_version": 1, "revision": 2, "status": "approved",
                 "source": {"kind": "upload"}, "duplicate_key": "",
@@ -1055,19 +1067,22 @@ mod tests {
                 "invoice": {"syntax": "ubl", "kind": kind, "number": "L-1", "type_code": "380",
                             "issue_date": "2026-11-01", "due_date": "2026-11-15", "currency": "EUR",
                             "seller": {"name": "Synthetic Supplies"}, "lines": [], "vat": [],
-                            "totals": {"lines": "10", "net": "10", "vat": "0", "gross": "10", "due": "10"}},
+                            "totals": {"lines": "10", "net": "10", "vat": "0", "gross": "10", "due": due}},
                 "check": {"state": "matched", "lines": [], "deviations": []},
                 "received": {"at": mongodb::bson::DateTime::from_millis(0), "actor_id": Uuid::from_u128(2)},
             }))
-            .unwrap();
-            View::of(&record, today).overdue
+            .unwrap()
         };
+        let overdue = |kind: &str, today: Date| View::of(&record(kind, "10"), today).overdue;
         let (due, late) = (Date::constant(2026, 11, 15), Date::constant(2026, 11, 16));
         assert_eq!(
             (overdue("invoice", due), overdue("invoice", late)),
             (false, true)
         );
         assert!(!overdue("credit_note", late));
+        // Nothing left to pay: approved is settled.
+        let approved = |due: &str| once_approved(&record("invoice", due).invoice);
+        assert!(approved("0.00") == Status::Paid && approved("0.01") == Status::Approved);
     }
 
     #[test]

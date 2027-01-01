@@ -606,6 +606,16 @@ async fn prices(
         .and_then(Value::as_u64)
         .and_then(|n| Decimal::new(i128::from(n), 0).ok());
     let includes_vat = crate::company_profile::prices_include_vat(store, scope).await?;
+    // Without this the model searches through the suppliers for one that might fit.
+    let unknown: Vec<&str> = articles
+        .iter()
+        .filter(|article| {
+            let facts = article.commercial.as_ref().map(|own| &own.facts);
+            facts.is_none_or(|own| own.kind != Kind::Service && own.preferred_supplier.is_none())
+        })
+        .map(|article| article.sku.as_str())
+        .take(10)
+        .collect();
     let rows: Vec<_> = articles
         .iter()
         .map(|article| {
@@ -637,7 +647,15 @@ async fn prices(
         })
         .collect();
     let total = rows.len() as u64;
-    Ok(Ok(Table::new(spec, arguments, rows, total)))
+    let mut table = Table::new(spec, arguments, rows, total);
+    if !unknown.is_empty() {
+        table.note = Some(format!(
+            "No preferred supplier is recorded for {}, and no other tool says who sells it. To \
+             buy it, ask the person for the supplier.",
+            unknown.join(", ")
+        ));
+    }
+    Ok(Ok(table))
 }
 
 /// A row without its empty cells.

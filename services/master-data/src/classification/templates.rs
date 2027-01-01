@@ -14,7 +14,11 @@ use std::{collections::BTreeMap, sync::LazyLock};
 const FIELDS: &str = include_str!("../../templates/fields.json");
 const ATTRIBUTES: &str = include_str!("../../templates/attributes.json");
 /// A new file gets its line here.
-const FILES: [(&str, &str); 32] = [
+const FILES: [(&str, &str); 37] = [
+    (
+        "actuator-drive",
+        include_str!("../../templates/actuator-drive.json"),
+    ),
     ("blower", include_str!("../../templates/blower.json")),
     ("cable", include_str!("../../templates/cable.json")),
     (
@@ -24,6 +28,10 @@ const FILES: [(&str, &str); 32] = [
     ("connector", include_str!("../../templates/connector.json")),
     ("contactor", include_str!("../../templates/contactor.json")),
     (
+        "control-device",
+        include_str!("../../templates/control-device.json"),
+    ),
+    (
         "electric-motor",
         include_str!("../../templates/electric-motor.json"),
     ),
@@ -31,12 +39,20 @@ const FILES: [(&str, &str); 32] = [
         "fibre-laser",
         include_str!("../../templates/fibre-laser.json"),
     ),
+    (
+        "fieldbus-coupler",
+        include_str!("../../templates/fieldbus-coupler.json"),
+    ),
     ("filter", include_str!("../../templates/filter.json")),
     (
         "frequency-converter",
         include_str!("../../templates/frequency-converter.json"),
     ),
     ("gearbox", include_str!("../../templates/gearbox.json")),
+    (
+        "guided-relay",
+        include_str!("../../templates/guided-relay.json"),
+    ),
     (
         "industrial-camera",
         include_str!("../../templates/industrial-camera.json"),
@@ -80,6 +96,10 @@ const FILES: [(&str, &str); 32] = [
     (
         "safety-relay",
         include_str!("../../templates/safety-relay.json"),
+    ),
+    (
+        "safety-switch",
+        include_str!("../../templates/safety-switch.json"),
     ),
     ("scan-head", include_str!("../../templates/scan-head.json")),
     ("screw", include_str!("../../templates/screw.json")),

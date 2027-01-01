@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Not Another Business System — Procurement drafts
-  version: 2.1.0
+  version: 2.2.0
   description: Propose and keep purchase orders from sales-order needs, reorder points and stated stock orders as drafts per supplier, issue, cancel and record supplier confirmations; save non-binding manual drafts and supplier quotes; receive supplier invoices. This API does not contact suppliers or receive goods. Refusals (409) of purchase order commands are application/problem+json whose type is https://notbs.org/problems/ followed by a stable code (for example procurement-purchase-order-not-issuable) and whose detail says in English what to change.
 security:
   - AccessToken: []
@@ -1540,7 +1540,8 @@ paths:
         Requires procurement.supplier-invoice.approve. Approves a matched, exception or disputed
         invoice for payment. The check runs again first; if it finds deviations, the request must
         set accept_deviations, and the accepted deviations are recorded. A retry returns the
-        approved invoice. Nothing is posted or paid.
+        approved invoice. Nothing is posted or paid; an invoice with nothing left to pay, such as
+        after a payment in advance, becomes paid at once, without a payment.
       requestBody:
         required: true
         content:

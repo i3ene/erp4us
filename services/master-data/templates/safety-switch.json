@@ -1,0 +1,17 @@
+{
+  "field": "automation",
+  "de": "Sicherheitsschalter",
+  "en": "Safety switch",
+  "attributes": [
+    "actuation",
+    "locking",
+    "holding-force",
+    "normally-open",
+    "normally-closed",
+    "safety-level",
+    "voltage",
+    "voltage-type",
+    "connection",
+    "protection"
+  ]
+}
