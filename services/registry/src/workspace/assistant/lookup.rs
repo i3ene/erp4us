@@ -6,7 +6,7 @@
 //! records as files; and two follow-ups on the conversation's last result: the cheapest, and
 //! only those in stock.
 use super::{
-    Answer, Grounding, Step, Usage, amount, difference, export, invoices, latest, packages,
+    Answer, Grounding, Step, Usage, amount, difference, export, invoices, latest, owed, packages,
     partner,
     process::{Language, days, de_date, one_period},
     records, reliability, stage, stock,
@@ -43,6 +43,8 @@ pub(in crate::workspace) enum Question {
     Packages(packages::Packages),
     /// The invoice issued last to the customer with this code.
     LastInvoice(String),
+    /// What one customer owes, by name or code.
+    Owed(String),
     /// What a supplier invoice asks for beyond the ordered prices, by its number.
     InvoiceDifference(String),
     /// By the net value of confirmed orders.
@@ -1404,6 +1406,10 @@ pub(in crate::workspace) fn recognize(question: &str) -> Option<Lookup> {
     if let Some((packages, language)) = packages::recognize(text) {
         return found(Question::Packages(packages), language);
     }
+    let typed = question.split_whitespace().collect::<Vec<_>>().join(" ");
+    if let Some((customer, language)) = owed::recognize(text, &typed) {
+        return found(Question::Owed(customer), language);
+    }
     if let Some((customer, language)) = latest::recognize(text) {
         return found(Question::LastInvoice(customer), language);
     }
@@ -1929,27 +1935,21 @@ pub(in crate::workspace) async fn answer(
                 (false, true) => "Überfällige Rechnungen",
                 (false, false) => "Offene Rechnungen",
             };
-            let mut text = format!("{label}: {}.", table.total);
-            for row in table.rows.iter().take(5) {
-                let hint = match (row.get("status").and_then(Value::as_str), english) {
-                    (Some("overdue"), true) => "overdue since",
-                    (Some("overdue"), false) => "überfällig, fällig am",
-                    (_, true) => "due",
-                    (_, false) => "fällig am",
-                };
-                let field = |key: &str| row.get(key).and_then(Value::as_str).unwrap_or("?");
-                let due = field("due_date");
-                text.push_str(&format!(
-                    " {} · {}: {}, {hint} {}.",
-                    field("invoice_number"),
-                    field("customer"),
-                    money(row.get("remaining").unwrap_or(&Value::Null), english),
-                    pick(english, due.to_owned(), de_date(due))
-                ));
-            }
-            if table.total > 5 {
-                text.push_str(&format!(" +{}", table.total - 5));
-            }
+            let text = format!(
+                "{label}: {}.{}",
+                table.total,
+                first_invoices(&table, true, english)
+            );
+            (text, table)
+        }
+        Question::Owed(customer) => {
+            let asked = json!({"customer": customer});
+            let Some(table) = run.call("open_invoices", asked).await? else {
+                return Ok(Err(Clarification::Unsupported));
+            };
+            let several = owed::only_customer(&table).is_none();
+            let text =
+                owed::text(&customer, &table, english) + &first_invoices(&table, several, english);
             (text, table)
         }
         Question::MonthlyRevenue => {
@@ -2378,6 +2378,36 @@ fn orders_at_risk_text(table: &Table, english: bool) -> String {
             said
         },
     )
+}
+
+/// The first open invoices: " INV-00000004 · Muster GmbH: 120,00 €, fällig am 05.01.2027."
+fn first_invoices(table: &Table, customers: bool, english: bool) -> String {
+    let mut text = String::new();
+    for row in table.rows.iter().take(5) {
+        let hint = match (row.get("status").and_then(Value::as_str), english) {
+            (Some("overdue"), true) => "overdue since",
+            (Some("overdue"), false) => "überfällig, fällig am",
+            (_, true) => "due",
+            (_, false) => "fällig am",
+        };
+        let field = |key: &str| row.get(key).and_then(Value::as_str).unwrap_or("?");
+        let due = field("due_date");
+        let customer = if customers {
+            format!(" · {}", field("customer"))
+        } else {
+            String::new()
+        };
+        text.push_str(&format!(
+            " {}{customer}: {}, {hint} {}.",
+            field("invoice_number"),
+            money(row.get("remaining").unwrap_or(&Value::Null), english),
+            pick(english, due.to_owned(), de_date(due))
+        ));
+    }
+    if table.total > 5 {
+        text.push_str(&format!(" +{}", table.total - 5));
+    }
+    text
 }
 
 /// The count and the first open or to-be-checked supplier invoices.

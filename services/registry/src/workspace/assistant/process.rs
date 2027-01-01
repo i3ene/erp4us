@@ -800,8 +800,37 @@ fn named_record(lower: &str) -> Option<Recognized> {
         "please",
         "what",
         "about",
+        "die",
+        "wurde",
+        "is",
+        "the",
+        "has",
     ];
-    let words: Vec<&str> = lower.split_whitespace().map(bare).collect();
+    const STANDING: &[&str] = &[
+        "schon",
+        "noch",
+        "bereits",
+        "bezahlt",
+        "beglichen",
+        "offen",
+        "überfällig",
+        "fällig",
+        "already",
+        "still",
+        "been",
+        "paid",
+        "open",
+        "overdue",
+        "due",
+        "yet",
+    ];
+    let mut words: Vec<&str> = lower.split_whitespace().map(bare).collect();
+    // "Ist die Rechnung INV-4 schon bezahlt?" is answered by how it stands.
+    if words.iter().any(|word| word.starts_with("inv-")) {
+        while words.last().is_some_and(|word| STANDING.contains(word)) {
+            words.pop();
+        }
+    }
     let (word, before) = words.split_last()?;
     if !before.iter().all(|word| AROUND.contains(word)) {
         return None;
@@ -2609,7 +2638,13 @@ mod tests {
             question("PO-00000030"),
             Some(Question::PurchaseOrderDate("PO-00000030".into()))
         );
-        for text in ["INV-00000004", "Status Rechnung 4", "Was ist mit INV-4?"] {
+        for text in [
+            "INV-00000004",
+            "Status Rechnung 4",
+            "Was ist mit INV-4?",
+            "Ist die Rechnung INV-4 schon bezahlt?",
+            "Is INV-4 paid yet?",
+        ] {
             assert_eq!(
                 question(text),
                 Some(Question::InvoiceStanding("INV-00000004".into())),
