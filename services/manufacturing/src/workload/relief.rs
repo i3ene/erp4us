@@ -9,7 +9,9 @@ use time::{Date, Duration};
 use uuid::Uuid;
 
 use super::{
-    DAY, Exception, Group, Kind, Plant, Workload, date, decimal, hundredths, in_queue,
+    DAY, Exception, Group, Kind, Plant, Workload, date, decimal,
+    holidays::Calendar,
+    hundredths, in_queue,
     shifts::{self, Shift},
 };
 
@@ -70,6 +72,7 @@ fn late(load: &Workload) -> usize {
 fn hours(
     group: &Group,
     shifts: &[Shift],
+    calendar: &Calendar,
     way: Way,
     today: Date,
     until: Date,
@@ -93,13 +96,14 @@ fn hours(
     let taken: Vec<_> = (group.exceptions.iter())
         .filter_map(|own| Some((date(&own.from)?, date(&own.through)?)))
         .collect();
+    // Nobody is asked to come in on a holiday: other hours for that day alone would open it.
     let works = |from: Date, through: Date| {
-        (group.hours.iter().zip(0..))
-            .filter(|(own, _)| hundredths(own, DAY).is_some_and(|own| own > 0))
-            .any(|(_, day)| {
-                (from.weekday().number_days_from_monday()
-                    ..=through.weekday().number_days_from_monday())
-                    .contains(&day)
+        std::iter::successors(Some(from), |day| day.next_day())
+            .take_while(|day| *day <= through)
+            .any(|day| {
+                let usual = group.hours[usize::from(day.weekday().number_days_from_monday())];
+                !calendar.closed(day)
+                    && (way == Way::Saturday || hundredths(&usual, DAY).is_some_and(|own| own > 0))
             })
     };
     let added = next.filter(|_| way == Way::SecondShift);
@@ -120,7 +124,7 @@ fn hours(
         })
         .filter(|(from, through)| {
             *through >= today
-                && (way == Way::Saturday || works(*from.max(&today), *through))
+                && works(*from.max(&today), *through)
                 && !(taken.iter()).any(|(a, b)| a <= through && b >= from)
         })
         .map(|(from, through)| {
@@ -155,6 +159,7 @@ pub(super) fn find(
     else {
         return Vec::new();
     };
+    let calendar = plant.holidays.calendar(today);
     let before = late(now);
     let places: BTreeSet<Uuid> = waiting().filter_map(|job| job.waits_at).collect();
     let fewer = |group: Uuid, hours: &[Exception]| {
@@ -168,7 +173,8 @@ pub(super) fn find(
     let mut found = Vec::new();
     for group in (plant.groups.iter()).filter(|group| places.contains(&group.id)) {
         for way in [Way::Saturday, Way::SecondShift] {
-            let Some((hours, shift)) = hours(group, &plant.shifts, way, today, until) else {
+            let Some((hours, shift)) = hours(group, &plant.shifts, &calendar, way, today, until)
+            else {
                 continue;
             };
             let most = fewer(group.id, &hours);
@@ -210,4 +216,34 @@ pub(super) fn find(
         own.hours.truncate(low);
     }
     found
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn nobody_is_asked_to_work_on_a_holiday() {
+        let group: Group = serde_json::from_value(json!({
+            "id": Uuid::from_u128(1), "name": "Milling", "machines": 1,
+            "hours": ["8", "8", "8", "8", "8", "0", "0"],
+        }))
+        .unwrap();
+        let day = |text: &str| date(text).unwrap();
+        let first = |way, today, closed: &[&str]| {
+            let closed = Calendar::of(&closed.iter().map(|own| day(own)).collect::<Vec<_>>());
+            let until = day(today) + Duration::days(14);
+            let (hours, _) = hours(&group, &[], &closed, way, day(today), until).unwrap();
+            hours[0].from.clone()
+        };
+        let friday = "2027-01-01";
+        assert_eq!(first(Way::SecondShift, friday, &[]), friday);
+        assert_eq!(first(Way::SecondShift, friday, &[friday]), "2027-01-04");
+        // A week with one holiday still helps; the holiday itself stays closed.
+        let monday = "2027-01-04";
+        assert_eq!(first(Way::SecondShift, monday, &["2027-01-06"]), monday);
+        let may = ["2027-05-01"];
+        assert_eq!(first(Way::Saturday, "2027-04-26", &may), "2027-05-08");
+    }
 }

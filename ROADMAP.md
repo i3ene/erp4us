@@ -75,13 +75,12 @@ or `area:X0N` label. ● = part of Goal 1.
 
 The order from here:
 
-1. **Now:** goal 4, service. The file of a product starts with its assembly, with serial numbers and
-   lots; then its spare parts and service reports on the phone
-   ([#971](https://github.com/notbs-org/core/issues/971)).
-2. **Next:** goal 6, connections. A parcel service first, then design software.
-3. **Then:** goal 7, planning for a contract manufacturer, together with a real manufacturer who
-   tries it. Bills of materials already take metres and kilograms, and the workload per week is
-   there.
+1. **Now:** the assistant gets more reliable, and the company's own tools and test equipment get a
+   simple home.
+2. **Next:** goal 6, connections, with a parcel service.
+3. **Beside it:** service reports on the phone, the open part of goal 4
+   ([#971](https://github.com/notbs-org/core/issues/971)), and a real contract manufacturer who tries
+   goal 7.
 
 Beside this, what is there keeps getting more stable: the way from a quotation to the invoice, own
 assembly, the assistant and the handbook. Fixes and simplifications always help.
@@ -110,10 +109,11 @@ New capabilities start as a published contract (API first); the UI and the assis
    the rest. Nobody types anything twice, a cost that is not known is named instead of counted as
    zero, and only who may see purchase prices sees it. Working time is recorded ("I am working on
    this now", until the person says something else) where the company switches it on.
-4. **Goal 4: Service and maintenance of delivered machines** (stages 10, 13) — **started**: every
-   delivered product has its file by serial number, with its history and service cases from the report
-   to the finished work, with the hours spent on it. Next: the spare parts ordered for a product, service
-   reports on the phone, a simple maintenance reminder, billing with the existing invoices.
+4. **Goal 4: Service and maintenance of delivered machines** (stages 10, 13) — **mostly
+   done**: every delivered product has its file by serial number, which starts with its assembly, with its
+   history and service cases from the report to the finished work, the hours spent on it and the spare
+   parts ordered for it. Today reminds of the next maintenance, and contracts are billed with recurring
+   invoices. Open: service reports on the phone.
 5. **Goal 6: Connections in both directions** (stage 14): a connection is a small program of its own
    beside the system, with its own API access and only the rights it is given; no plugin code in the
    services and no store. A parcel service comes first: a booked shipment is announced, the label and
@@ -135,6 +135,7 @@ New capabilities start as a published contract (API first); the UI and the assis
    - "Can we do this?" on a quotation shows three ways: at the end of the queue, by the wished date
      with the orders that would then be late, or with overtime. An enquiry kept in view blocks
      nothing and expires by itself.
+   - **Done:** public holidays and company holidays are set once for the whole company.
    - **Done:** a company names its shifts once and a machine group says on which days it works in which.
      Its hours follow from that, a standstill at night costs nothing, and trying out offers the next shift.
    - Left out: plans to the minute, charts over all machines, who works in which shift, plans per person
