@@ -2454,7 +2454,8 @@ paths:
         open_invoices, overdue_invoices, invoice_payments, top_customers_by_revenue and
         monthly_revenue with sales.invoice.read). top_customers ranks by the net value of confirmed
         orders, top_customers_by_revenue by the net value of issued invoices less cancelled ones;
-        both take the same period and return the days they cover. invoice_payments takes an invoice_number and has
+        both take the same period and return the days they cover, and the latter also sums up the
+        revenue with every customer. invoice_payments takes an invoice_number and has
         one row per payment, or one without a payment. open_invoices and overdue_invoices take an
         optional customer, a name or customer code of which every word must occur, and then sum up
         what this customer owes; without a sum nobody of that name was ever invoiced. Revenue is
