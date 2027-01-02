@@ -8,6 +8,7 @@
 mod assembled;
 mod holidays;
 mod machines;
+mod promise;
 mod relief;
 mod schedule;
 mod shifts;
@@ -94,6 +95,10 @@ pub(crate) fn routes() -> Router<App> {
         .route("/v1/manufacturing/machine-reports/{id}", put(machines::put))
         .route("/v1/manufacturing/workload", get(workload))
         .route("/v1/manufacturing/workload:try", post(trial::post))
+        .route(
+            "/v1/manufacturing/workload/quotations/{id}",
+            get(promise::get),
+        )
         .route(STEPS, get(steps).put(save_steps))
         .route(&format!("{STEPS}/{{step}}/begun"), put(begin))
         .route(&format!("{STEPS}/{{step}}/done"), put(report))
@@ -1470,12 +1475,43 @@ async fn read_with(
             "Between 1 and 52 weeks",
         ));
     }
+    let trial = !changes.starts.is_empty() || !changes.hours.is_empty();
+    let known = known(app, headers, scope, asked.quotation, changes).await?;
+    let weigh = |plant: &Plant| known.weigh(plant, weeks);
+    let mut load = weigh(&known.plant).ok_or(StatusCode::SERVICE_UNAVAILABLE)?;
+    if !trial {
+        load.relief = relief::find(&known.plant, &load, weigh);
+    }
+    Ok(load)
+}
+
+/// All that the workload is worked out from.
+struct Known {
+    plant: Plant,
+    sold: Sold,
+    saved: HashMap<String, SavedSteps>,
+    facts: Facts,
+}
+
+impl Known {
+    fn weigh(&self, plant: &Plant, weeks: u32) -> Option<Workload> {
+        let (sold, saved) = (self.sold.clone(), self.saved.clone());
+        weigh(plant, sold, saved, self.facts.clone(), weeks)
+    }
+}
+
+async fn known(
+    app: &App,
+    headers: &HeaderMap,
+    scope: Scope,
+    quotation: Option<Uuid>,
+    changes: Changes,
+) -> Reply<Known> {
     let bearer = structure::bearer(headers)?;
     structure::within(async {
         let plant = (saved_groups(app, scope).await?).map_or_else(Plant::default, |own| own.plant);
-        let trial = !changes.starts.is_empty() || !changes.hours.is_empty();
         let plant = changes.plant(plant)?;
-        let sold = sold(&bearer, scope, asked.quotation).await?;
+        let sold = sold(&bearer, scope, quotation).await?;
         let ids: Vec<String> = sold.orders.iter().map(|job| job.id.to_string()).collect();
         let company = Company::new(scope);
         let saved: Vec<SavedSteps> = app
@@ -1521,14 +1557,12 @@ async fn read_with(
                 .map(|(sku, _)| sku)
                 .collect();
         }
-        let weigh = |plant: &Plant| {
-            weigh(plant, sold.clone(), saved.clone(), facts.clone(), weeks)
-        };
-        let mut load = weigh(&plant).ok_or(StatusCode::SERVICE_UNAVAILABLE)?;
-        if !trial {
-            load.relief = relief::find(&plant, &load, weigh);
-        }
-        Ok(load)
+        Ok(Known {
+            plant,
+            sold,
+            saved,
+            facts,
+        })
     })
     .await
 }
