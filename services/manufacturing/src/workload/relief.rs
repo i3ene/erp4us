@@ -30,15 +30,15 @@ pub(crate) enum Way {
 #[derive(Debug, Serialize)]
 pub(crate) struct Relief {
     #[serde(with = "uuid::serde::hyphenated")]
-    group_id: Uuid,
-    way: Way,
+    pub(super) group_id: Uuid,
+    pub(super) way: Way,
     /// The name of the shift that is added, where the company has shifts.
     #[serde(skip_serializing_if = "Option::is_none")]
-    shift: Option<String>,
+    pub(super) shift: Option<String>,
     /// So many orders fewer are too late.
     fewer_late: usize,
     /// The other hours of the machine group, as a trial takes them.
-    hours: Vec<Exception>,
+    pub(super) hours: Vec<Exception>,
 }
 
 impl Relief {
@@ -159,15 +159,28 @@ pub(super) fn find(
     else {
         return Vec::new();
     };
-    let calendar = plant.holidays.calendar(today);
     let before = late(now);
-    let places: BTreeSet<Uuid> = waiting().filter_map(|job| job.waits_at).collect();
+    let places = waiting().filter_map(|job| job.waits_at).collect();
+    search(plant, &places, today, until, |plant| {
+        weigh(plant).map_or(0, |load| before.saturating_sub(late(&load)))
+    })
+}
+
+/// More hours at one of the places that gain something, in the same order.
+pub(super) fn search(
+    plant: &Plant,
+    places: &BTreeSet<Uuid>,
+    today: Date,
+    until: Date,
+    gain: impl Fn(&Plant) -> usize,
+) -> Vec<Relief> {
+    let calendar = plant.holidays.calendar(today);
     let fewer = |group: Uuid, hours: &[Exception]| {
         let mut plant = plant.clone();
         if let Some(own) = plant.groups.iter_mut().find(|own| own.id == group) {
             own.exceptions.extend_from_slice(hours);
         }
-        weigh(&plant).map_or(0, |load| before.saturating_sub(late(&load)))
+        gain(&plant)
     };
     // Every place counts, whatever its position in the list.
     let mut found = Vec::new();
@@ -202,19 +215,22 @@ pub(super) fn find(
     });
     found.sort_by_key(|own| (std::cmp::Reverse(own.fewer_late), own.way));
     found.truncate(MOST);
-    // As few weeks as do the same.
+    // As few weeks as do the same. Sometimes they do more, and then that is what is told.
     for own in &mut found {
-        let (mut low, mut high) = (1, own.hours.len());
+        let (mut low, mut high, mut told) = (1, own.hours.len(), own.fewer_late);
         while low < high {
             let half = usize::midpoint(low, high);
-            if fewer(own.group_id, &own.hours[..half]) >= own.fewer_late {
-                high = half;
+            let fewer = fewer(own.group_id, &own.hours[..half]);
+            if fewer >= own.fewer_late {
+                (high, told) = (half, fewer);
             } else {
                 low = half + 1;
             }
         }
         own.hours.truncate(low);
+        own.fewer_late = told;
     }
+    found.sort_by_key(|own| (std::cmp::Reverse(own.fewer_late), own.way));
     found
 }
 

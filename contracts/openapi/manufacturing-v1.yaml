@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Not Another Business System — Manufacturing planning
-  version: 1.26.0
+  version: 1.27.0
   description: Gross planning against stored, revisioned manufacturing structures; BOM authoring with multi-level explosion and where-used navigation; BOM import from CAD or PDM systems as drafts; measured planning definitions and run release; and assembly orders that build a Sales order line from its released BOM. Manufacturing posts no stock itself; Inventory books assembly orders and measured runs.
 security:
   - AccessToken: []
@@ -1183,6 +1183,32 @@ paths:
         '415': { description: Expected application/json }
         '422': { $ref: '#/components/responses/StructureProblem' }
         '503': { $ref: '#/components/responses/StructureProblem' }
+  /v1/manufacturing/workload/quotations/{id}:
+    get:
+      operationId: getQuotationPromise
+      description: >
+        Requires manufacturing.workload.read and sales.calculation.read. Can we do this? When a quotation with
+        calculated hours is ready at the end of the queue of getWorkload, where nobody waits for it. If that is too
+        late for its delivery date, two more ways are worked out: in front of what is due later, or of everybody if
+        that is not enough, with the orders that would then be too late; and with more hours at one machine group,
+        where again nobody waits. Delivery times of parts are not included. Nothing is saved and nothing is reserved;
+        tryWorkload takes the other hours and
+        putMachineGroups saves them.
+      parameters:
+        - $ref: '#/components/parameters/Tenant'
+        - $ref: '#/components/parameters/Organization'
+        - { in: path, name: id, required: true, schema: { type: string, format: uuid }, description: The quotation }
+      responses:
+        '200':
+          description: The day it is ready, and the ways to be in time
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/QuotationPromise' }
+        '400': { $ref: '#/components/responses/StructureProblem' }
+        '401': { description: Missing or invalid access token }
+        '403': { description: Missing permission }
+        '404': { $ref: '#/components/responses/StructureProblem' }
+        '503': { $ref: '#/components/responses/StructureProblem' }
   /v1/manufacturing/workload/orders/{id}/steps:
     get:
       operationId: getOrderSteps
@@ -2106,6 +2132,62 @@ components:
             total: { type: integer, minimum: 0 }
         total_hours: { $ref: '#/components/schemas/WorkHours', description: Setting up and all pieces; present with piece_minutes. }
         open_hours: { $ref: '#/components/schemas/WorkHours', description: What is still to do; present once it began or some pieces are finished. }
+    QuotationPromise:
+      type: object
+      additionalProperties: false
+      required: [today, late, full_week]
+      properties:
+        today: { type: string, format: date, description: The day of the company. }
+        delivery_date: { type: string, format: date, description: The day the customer wants it. }
+        ready: { type: string, format: date, description: The day the last step ends at the end of the queue; absent if no machine group does the work or has hours for it. }
+        late: { type: boolean, description: It is not ready before the delivery date. }
+        waits_at: { type: string, description: The machine group where it waits longest for the orders in front. }
+        full_week: { type: boolean, description: 'A week is over 100 percent with orders whose steps nobody saved, so ready is the earliest day.' }
+        not_planned: { type: array, description: Work of the calculation that belongs to no machine group and takes no time here., items: { type: string } }
+        first:
+          type: object
+          description: In front of the others; only if it is too late at the end of the queue.
+          additionalProperties: false
+          required: [late, delayed]
+          properties:
+            ready: { type: string, format: date }
+            late: { type: boolean, description: Not even then it is ready before the delivery date. }
+            delayed:
+              type: array
+              description: The orders that are in time now and would then be too late.
+              items:
+                type: object
+                additionalProperties: false
+                required: [id]
+                properties:
+                  id: { type: string, format: uuid }
+                  number: { type: string }
+                  customer: { type: string }
+                  delivery_date: { type: string, format: date }
+                  ready: { type: string, format: date }
+        more_hours:
+          type: object
+          description: More hours at one machine group with which it is ready in time; absent if there are none.
+          additionalProperties: false
+          required: [group, way, hours]
+          properties:
+            group: { type: string, description: The name of the machine group. }
+            way: { type: string, enum: [saturday, second_shift] }
+            shift: { type: string, description: The name of the shift on top; present where the group works in shifts. }
+            hours:
+              type: array
+              minItems: 1
+              maxItems: 12
+              description: The other hours, one period a week, as tryWorkload takes them.
+              items:
+                type: object
+                additionalProperties: false
+                required: [from, through, hours]
+                properties:
+                  from: { type: string, format: date }
+                  through: { type: string, format: date }
+                  hours: { type: string, description: Hours of one machine per day }
+                  shifts: { $ref: '#/components/schemas/ShiftIds' }
     Workload:
       type: object
       additionalProperties: false

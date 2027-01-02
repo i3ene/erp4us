@@ -8,6 +8,7 @@
 mod assembled;
 mod holidays;
 mod machines;
+mod promise;
 mod relief;
 mod schedule;
 mod shifts;
@@ -94,6 +95,10 @@ pub(crate) fn routes() -> Router<App> {
         .route("/v1/manufacturing/machine-reports/{id}", put(machines::put))
         .route("/v1/manufacturing/workload", get(workload))
         .route("/v1/manufacturing/workload:try", post(trial::post))
+        .route(
+            "/v1/manufacturing/workload/quotations/{id}",
+            get(promise::get),
+        )
         .route(STEPS, get(steps).put(save_steps))
         .route(&format!("{STEPS}/{{step}}/begun"), put(begin))
         .route(&format!("{STEPS}/{{step}}/done"), put(report))
@@ -1470,12 +1475,43 @@ async fn read_with(
             "Between 1 and 52 weeks",
         ));
     }
+    let trial = !changes.starts.is_empty() || !changes.hours.is_empty();
+    let known = known(app, headers, scope, asked.quotation, changes).await?;
+    let weigh = |plant: &Plant| known.weigh(plant, weeks);
+    let mut load = weigh(&known.plant).ok_or(StatusCode::SERVICE_UNAVAILABLE)?;
+    if !trial {
+        load.relief = relief::find(&known.plant, &load, weigh);
+    }
+    Ok(load)
+}
+
+/// All that the workload is worked out from.
+struct Known {
+    plant: Plant,
+    sold: Sold,
+    saved: HashMap<String, SavedSteps>,
+    facts: Facts,
+}
+
+impl Known {
+    fn weigh(&self, plant: &Plant, weeks: u32) -> Option<Workload> {
+        let (sold, saved) = (self.sold.clone(), self.saved.clone());
+        weigh(plant, sold, saved, self.facts.clone(), weeks)
+    }
+}
+
+async fn known(
+    app: &App,
+    headers: &HeaderMap,
+    scope: Scope,
+    quotation: Option<Uuid>,
+    changes: Changes,
+) -> Reply<Known> {
     let bearer = structure::bearer(headers)?;
     structure::within(async {
         let plant = (saved_groups(app, scope).await?).map_or_else(Plant::default, |own| own.plant);
-        let trial = !changes.starts.is_empty() || !changes.hours.is_empty();
         let plant = changes.plant(plant)?;
-        let sold = sold(&bearer, scope, asked.quotation).await?;
+        let sold = sold(&bearer, scope, quotation).await?;
         let ids: Vec<String> = sold.orders.iter().map(|job| job.id.to_string()).collect();
         let company = Company::new(scope);
         let saved: Vec<SavedSteps> = app
@@ -1521,14 +1557,12 @@ async fn read_with(
                 .map(|(sku, _)| sku)
                 .collect();
         }
-        let weigh = |plant: &Plant| {
-            weigh(plant, sold.clone(), saved.clone(), facts.clone(), weeks)
-        };
-        let mut load = weigh(&plant).ok_or(StatusCode::SERVICE_UNAVAILABLE)?;
-        if !trial {
-            load.relief = relief::find(&plant, &load, weigh);
-        }
-        Ok(load)
+        Ok(Known {
+            plant,
+            sold,
+            saved,
+            facts,
+        })
     })
     .await
 }
@@ -2192,6 +2226,36 @@ mod tests {
                         "through": "2027-01-08", "hours": "15"}]}])
             );
         }
+    }
+
+    #[test]
+    fn a_suggestion_tells_what_the_weeks_bring_that_are_kept() {
+        // All weeks together save one order, the first alone saves two.
+        let load = |saved: usize| {
+            let orders: Vec<_> = (1..=3)
+                .map(|id| job(Uuid::from_u128(id), Some("2027-01-29"), json!([])))
+                .collect();
+            let sold = json!({"today": "2027-01-04", "truncated": false, "orders": orders,
+                              "quotations": []});
+            let sold = serde_json::from_value(sold).unwrap();
+            let mut load = weigh(&plant(), sold, HashMap::new(), Facts::default(), 4)?;
+            for (index, job) in load.jobs.iter_mut().enumerate() {
+                job.steps_from = Origin::Person;
+                job.late = index >= saved;
+                job.waits_at = Some(Uuid::from_u128(2));
+            }
+            Some(load)
+        };
+        let found = relief::find(&plant(), &load(0).unwrap(), |own| {
+            load(if own.groups[1].exceptions.len() == 1 {
+                2
+            } else {
+                1
+            })
+        });
+        let found = serde_json::to_value(found).unwrap();
+        assert_eq!(found[0]["fewer_late"], json!(2));
+        assert_eq!(found[0]["hours"].as_array().unwrap().len(), 1);
     }
 
     #[test]
