@@ -9,7 +9,7 @@ use super::{
     Answer, Grounding, Step, Usage, amount, difference, export, invoices, latest, packages,
     partner,
     process::{Language, days, de_date, one_period},
-    records, reliability, stage, stock,
+    records, reliability, revenue, stage, stock,
     tools::{self, Outcome, compact, compact_to},
     typed::{self, Offered},
 };
@@ -65,6 +65,8 @@ pub(in crate::workspace) enum Question {
         overdue: bool,
     },
     MonthlyRevenue,
+    /// What was invoiced in a period, as arguments of the tool.
+    Revenue(Value),
     Users,
     AiSpend,
     /// Overdue customer invoices and supplier invoices overdue or due soon.
@@ -520,7 +522,7 @@ const MONTHS: [[&str; 2]; 12] = [
 ];
 
 /// A month name in either language, with an optional four-digit year.
-fn month(text: &str) -> Option<(u8, Option<u16>)> {
+pub(super) fn month(text: &str) -> Option<(u8, Option<u16>)> {
     let mut words = text.split(' ');
     let name = words.next()?;
     let month = MONTHS.iter().position(|names| names.contains(&name))?;
@@ -1284,21 +1286,23 @@ fn orders_at_risk(text: &str) -> Option<Language> {
     )
 }
 
+/// The periods a question names, as the revenue tools call them.
+pub(super) const PERIODS: &[(&str, &str)] = &[
+    ("diesen monat", "this_month"),
+    ("this month", "this_month"),
+    ("letzten monat", "last_month"),
+    ("last month", "last_month"),
+    ("dieses jahr", "this_year"),
+    ("diesem jahr", "this_year"),
+    ("this year", "this_year"),
+    ("letztes jahr", "last_year"),
+    ("letzten jahr", "last_year"),
+    ("last year", "last_year"),
+];
+
 /// "Top Kunden nach Umsatz", "Welche Kunden haben dieses Jahr den höchsten Umsatz?": only
 /// invoiced revenue is revenue. The period as arguments of the tool, if one is named.
 fn top_by_revenue(text: &str) -> Option<(Value, Language)> {
-    const PERIODS: &[(&str, &str)] = &[
-        ("diesen monat", "this_month"),
-        ("this month", "this_month"),
-        ("letzten monat", "last_month"),
-        ("last month", "last_month"),
-        ("dieses jahr", "this_year"),
-        ("diesem jahr", "this_year"),
-        ("this year", "this_year"),
-        ("letztes jahr", "last_year"),
-        ("letzten jahr", "last_year"),
-        ("last year", "last_year"),
-    ];
     const CUSTOMERS: &[&str] = &["kunden", "top-kunden", "customers"];
     const REVENUE: &[&str] = &[
         "umsatz",
@@ -1364,7 +1368,7 @@ fn ranking(table: &Table, value: &str, english: bool) -> String {
 }
 
 /// The days the owner says its ranking covers: "from 2026-01-01 to 2026-12-24".
-fn covered(table: &Table, english: bool) -> String {
+pub(super) fn covered(table: &Table, english: bool) -> String {
     let day = |key: &str| table.query.arguments.get(key).and_then(Value::as_str);
     match (day("from"), day("until")) {
         (Some(from), Some(until)) if english => format!("from {from} to {until}"),
@@ -1443,6 +1447,9 @@ pub(in crate::workspace) fn recognize(question: &str) -> Option<Lookup> {
     }
     if let Some((_, question, language)) = FIXED.iter().find(|(fixed, _, _)| *fixed == text) {
         return found(question.clone(), *language);
+    }
+    if let Some((period, language)) = revenue::recognize(text, nabs_company_day::today()) {
+        return found(Question::Revenue(period), language);
     }
     if let Some(lookup) = EXPORT_SHAPES.iter().find_map(|(prefix, suffix, language)| {
         let (month, year) = month(text.strip_prefix(prefix)?.strip_suffix(suffix)?)?;
@@ -1979,6 +1986,13 @@ pub(in crate::workspace) async fn answer(
                 ));
             }
             (said, table)
+        }
+        Question::Revenue(period) => {
+            let Some(table) = run.call("top_customers_by_revenue", period).await? else {
+                return Ok(Err(Clarification::Unsupported));
+            };
+            let text = revenue::text(&table, english).ok_or(StatusCode::SERVICE_UNAVAILABLE)?;
+            (text, table)
         }
         Question::TopCustomers => {
             let Some(table) = run.call("top_customers", json!({})).await? else {
@@ -2983,7 +2997,7 @@ fn arrivals(table: &Table, dated: bool, english: bool) -> String {
     items.join("; ")
 }
 
-fn money(value: &Value, english: bool) -> String {
+pub(super) fn money(value: &Value, english: bool) -> String {
     let language = if english {
         Language::English
     } else {

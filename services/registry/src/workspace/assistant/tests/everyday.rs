@@ -200,11 +200,13 @@ async fn owners(reserved: &'static str) -> Mock {
                 arguments["until"] = json!("2026-12-24");
             }
             let spec = specs().into_iter().find(|spec| spec["name"] == tool).unwrap();
-            return Reply::json(
-                200,
-                &json!({"kind": "rows", "columns": spec["columns"], "total": rows.len(),
-                        "rows": rows, "query": {"tool": tool, "arguments": arguments}}),
-            );
+            let mut table = json!({"kind": "rows", "columns": spec["columns"], "total": rows.len(),
+                "rows": rows, "query": {"tool": tool, "arguments": arguments}});
+            if tool == "top_customers_by_revenue" {
+                table["sums"] =
+                    json!([{"key": "revenue", "label": "Net revenue", "sum": eur("1280.50")}]);
+            }
+            return Reply::json(200, &table);
         }
         let missing = if reserved == "4" { "0" } else { "4" };
         let body = if path.starts_with("/v1/sales/order-directory/combined?") {
@@ -443,6 +445,16 @@ async fn customers_rank_by_revenue_or_order_value_and_the_answer_says_which() {
     let owner = owners("0").await;
     let gateway = start(&owner).await;
     for (text, said) in [
+        (
+            "Wie hoch ist der Umsatz dieses Jahr?",
+            "Nettoumsatz vom 01.01.2026 bis 24.12.2026 (ausgestellte Rechnungen abzüglich \
+             Stornos): 1.280,50 €.",
+        ),
+        (
+            "Revenue this year",
+            "Net revenue from 2026-01-01 to 2026-12-24 (invoices issued, less cancelled ones): \
+             EUR 1,280.50.",
+        ),
         (
             "Top Kunden nach Umsatz",
             "Nach fakturiertem Umsatz (netto, vom 01.01.2026 bis 24.12.2026 ausgestellte \
