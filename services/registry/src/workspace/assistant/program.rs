@@ -271,13 +271,13 @@ impl Proposable {
             ),
             Kind::InvoiceMail => (
                 "propose_invoice_mail",
-                "Send an issued invoice with its PDF to the customer's contact address.",
+                "Send an issued invoice with its PDF to the customer's contact address; an overdue one as a payment reminder.",
                 json!({"invoice_number": text("The number as the person or a result gives it", 24)}),
                 &["invoice_number"],
             ),
             Kind::PurchaseOrderMail => (
                 "propose_purchase_order_mail",
-                "Send an issued purchase order with its PDF to the supplier's contact address.",
+                "Send an issued purchase order with its PDF to the supplier's contact address; an overdue one asks when it arrives.",
                 json!({"purchase_order_number": text("The number as the person or a result gives it", 24)}),
                 &["purchase_order_number"],
             ),

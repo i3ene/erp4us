@@ -33,17 +33,20 @@ pub(super) async fn invoice(run: &mut Run<'_>, number: &str) -> Result<(), Statu
             return Ok(());
         }
     }
-    let id = text(&invoice["id"]).unwrap_or_default();
-    let path = format!("/v1/sales/invoices/{id}/payments");
-    let ledger = run
-        .owners
+    let item = balance(run, text(&invoice["id"]).unwrap_or_default()).await?;
+    let (english, german) = standing(number, &item).ok_or(StatusCode::SERVICE_UNAVAILABLE)?;
+    run.say(english, german);
+    Ok(())
+}
+
+/// What is left to pay on an invoice, and whether it is overdue or cancelled.
+pub(super) async fn balance(run: &Run<'_>, invoice_id: &str) -> Result<Value, StatusCode> {
+    let path = format!("/v1/sales/invoices/{invoice_id}/payments");
+    let mut ledger = (run.owners)
         .get(Owner::Sales, &path, run.scope, run.bearer)
         .await?
         .ok_or(StatusCode::SERVICE_UNAVAILABLE)?;
-    let (english, german) =
-        standing(number, &ledger["item"]).ok_or(StatusCode::SERVICE_UNAVAILABLE)?;
-    run.say(english, german);
-    Ok(())
+    Ok(ledger["item"].take())
 }
 
 /// How an invoice stands, from its balance in Sales.
