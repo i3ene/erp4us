@@ -1699,7 +1699,8 @@ paths:
         Requires master-data.article.read. Likely duplicate Articles, for a person to compare side by side;
         nothing is changed. A pair is a candidate when the names are the same once case, punctuation and word
         order are ignored, the SKUs differ only in separators, they carry the same supplier article number,
-        or the same two or more attribute values. Pairs a person dismissed are left out. At most 5000 Articles
+        or the same class with all the same values (at least two). The same values are no reason when each name
+        has a number the other lacks or the same supplier sells them under two numbers. Pairs a person dismissed are left out. At most 5000 Articles
         are looked at (complete is false beyond) and at most 100 pairs returned, most reasons first.
       responses:
         '200':

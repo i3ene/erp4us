@@ -1466,6 +1466,22 @@ pub(super) fn pick<'a>(matches: &'a [Value], wanted: &str, code: &str) -> Option
         .or_else(|| (matches.len() == 1).then(|| &matches[0]))
 }
 
+/// A search names the record by its plain `id`.
+fn record_id(row: &Value, key: &str) -> Option<Uuid> {
+    canonical(&row[key]).or_else(|| canonical(&row["id"]))
+}
+
+/// The one article whose number differs only in its separators: `NM1000` for `NM-1000`.
+async fn same_number(run: &mut Run<'_>, wanted: &str) -> Result<Option<Value>, StatusCode> {
+    let compact = |sku: &str| sku.replace('-', "");
+    let (_, found) = run
+        .read(Tool::ArticleSearch, json!({"query": wanted}))
+        .await?;
+    let mut same = (found["matches"].as_array().into_iter().flatten())
+        .filter(|row| text(&row["sku"]).is_some_and(|sku| compact(sku) == compact(wanted)));
+    Ok(same.next().filter(|_| same.next().is_none()).cloned())
+}
+
 /// Explain that `wanted` matched nothing or several records; the several become candidates.
 pub(super) fn unresolved(
     run: &mut Run<'_>,
@@ -1487,7 +1503,7 @@ pub(super) fn unresolved(
     let mut listed = Vec::new();
     for row in matches {
         let (Some(record), Some(label), Some(name)) =
-            (canonical(&row[id]), text(&row[code]), text(&row["name"]))
+            (record_id(row, id), text(&row[code]), text(&row["name"]))
         else {
             continue;
         };
@@ -1581,13 +1597,18 @@ pub(super) async fn article(
             .flatten();
             if let Some(sku) = sku {
                 let (outcome, row) = run.read(Tool::ArticleBySku, json!({"sku": sku})).await?;
-                if outcome != Outcome::Found {
+                let row = if outcome == Outcome::Found {
+                    Some(row)
+                } else {
+                    same_number(run, &sku).await?
+                };
+                let Some(row) = row else {
                     run.say(
                         format!("There is no article with SKU {sku}."),
                         format!("Es gibt keinen Artikel mit der SKU {sku}."),
                     );
                     return Ok(None);
-                }
+                };
                 row
             } else {
                 let (_, found) = run

@@ -11,7 +11,7 @@ mod together;
 mod written;
 
 pub(crate) use repository::{
-    AssignedRevision, CURRENT_ASSIGNMENTS, ensure_indexes, technical_data,
+    AssignedRevision, CURRENT_ASSIGNMENTS, ensure_indexes, fingerprints, technical_data,
 };
 pub(crate) use search::{ClassFilter, class_lookup};
 pub(crate) use written::{

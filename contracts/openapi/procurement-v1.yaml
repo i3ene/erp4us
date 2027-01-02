@@ -590,8 +590,8 @@ paths:
         lines. for_sales_order_id names a Sales order the purchase counts for, such as a project
         sold at a flat price: it is listed with the order and part of its costs
         (getSalesOrderMaterialCost), but covers none of the order's missing parts. An article line is priced at the article's purchase
-        price unless unit_price is given; its lead time counts when this supplier is the
-        article's preferred supplier. A text line (text, quantity, unit_price) is no article:
+        price for this supplier unless unit_price is given; the supplier's own number, price and
+        lead time are those kept on the article, for its preferred and its further suppliers. A text line (text, quantity, unit_price) is no article:
         it is never received into the warehouse and creates no stock. What cannot be ordered is a
         conflict (409): the problem type ends in procurement-purchase-order-article-unknown,
         procurement-purchase-order-article-discontinued, procurement-purchase-order-article-unit

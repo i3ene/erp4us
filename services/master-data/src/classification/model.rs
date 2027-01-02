@@ -441,6 +441,19 @@ pub(super) struct Assignment {
     pub(super) values: Vec<Value>,
 }
 
+impl Assignment {
+    /// The class and every value, the same text for the same technical data; none for a single
+    /// value, which many articles share.
+    pub(super) fn fingerprint(&self) -> Option<String> {
+        let mut values: Vec<String> = (self.values.iter())
+            .map(|value| format!("{}={}", value.attribute_id, value.nominal))
+            .collect();
+        values.sort_unstable();
+        (values.len() >= 2)
+            .then(|| format!("{}:{}", self.class_id, values.join("\u{1f}")).to_lowercase())
+    }
+}
+
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Value {
@@ -629,6 +642,41 @@ impl Assignment {
 mod tests {
     use super::*;
     use mongodb::bson::{doc, from_document, to_document};
+
+    #[test]
+    fn a_number_makes_different_technical_data() {
+        let clamp = |size: &str, order: [u128; 2]| {
+            let values = order.map(|id| Value {
+                attribute_id: Uuid::from_u128(id),
+                nominal: if id == 1 {
+                    Nominal::Text {
+                        value: "Push-in".into(),
+                    }
+                } else {
+                    Nominal::Decimal {
+                        value: size.into(),
+                        unit: "MM2".into(),
+                    }
+                },
+            });
+            Assignment {
+                class_id: Uuid::from_u128(9),
+                class_revision: 1,
+                values: values.into(),
+            }
+        };
+        assert_eq!(
+            clamp("16", [1, 2]).fingerprint(),
+            clamp("16", [2, 1]).fingerprint()
+        );
+        assert_ne!(
+            clamp("16", [1, 2]).fingerprint(),
+            clamp("2.5", [1, 2]).fingerprint()
+        );
+        let mut single = clamp("16", [1, 2]);
+        single.values.pop();
+        assert!(single.fingerprint().is_none());
+    }
 
     #[test]
     fn multi_select_accepts_only_distinct_allowed_ids_within_the_limit() {

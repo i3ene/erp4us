@@ -26,6 +26,26 @@ pub(super) const CURRENT_CLASSES: &str = "article_class_current";
 pub(super) const ATTRIBUTE_ORDERS: &str = "article_class_attribute_orders";
 pub(super) const ASSIGNMENTS: &str = "article_classification_revisions";
 pub(crate) const CURRENT_ASSIGNMENTS: &str = "article_classification_current";
+
+/// The technical data of every classified Article of the company as one text to compare.
+pub(crate) async fn fingerprints(
+    store: &Store,
+    scope: Scope,
+    limit: Duration,
+) -> mongodb::error::Result<HashMap<Uuid, String>> {
+    let mut cursor = collection::<Assignment>(store.database(), CURRENT_ASSIGNMENTS)
+        .find(Store::scope_selector(scope))
+        .max_time(limit)
+        .await?;
+    let mut found = HashMap::new();
+    while cursor.advance().await? {
+        let row = cursor.deserialize_current()?;
+        if let Some(values) = row.body.fingerprint() {
+            found.insert(row.id, values);
+        }
+    }
+    Ok(found)
+}
 /// As many as an enum may have choices.
 pub(super) const MAX_LISTED_VALUES: i32 = 16;
 const DB_TIMEOUT: Duration = Duration::from_secs(2);

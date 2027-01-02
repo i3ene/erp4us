@@ -7,7 +7,8 @@
 //!   quantities written in it; each article is looked up in the master data;
 //! - a customer's order becomes the order of the accepted quotation it refers to, unless the
 //!   mail already belongs to an order or an earlier mail of the same customer carried the
-//!   same order number: then the answer warns instead of preparing a second order;
+//!   same order number, or an order already carries it: then the answer warns instead of
+//!   preparing a second order;
 //! - a complaint becomes a service case of the delivered product it is about;
 //! - a supplier's confirmation records the dates on the purchase order it answers.
 //!
@@ -266,7 +267,25 @@ async fn request(run: &mut Run<'_>, mail: &Value) -> Result<(), StatusCode> {
         return Ok(());
     }
     let language = run.language;
-    actions::prepare_recognized(Recognized::quotation(customer, lines, language), run).await
+    actions::prepare_recognized(Recognized::quotation(customer, lines, language), run).await?;
+    differing_quantities(run, mail);
+    Ok(())
+}
+
+/// Names the articles for which the mail's text and its document state different quantities.
+fn differing_quantities(run: &mut Run<'_>, mail: &Value) {
+    for line in mail["analysis"]["lines"].as_array().into_iter().flatten() {
+        if let (Some(quantity), Some(other), Some(article)) = (
+            line["quantity"].as_u64(),
+            line["other_quantity"].as_u64(),
+            line["article"].as_str(),
+        ) {
+            run.say(
+                format!("Check the quantity of {article}: the mail and its attachment say {quantity} and {other}."),
+                format!("Prüfe die Menge von {article}: In E-Mail und Anhang stehen {quantity} und {other}."),
+            );
+        }
+    }
 }
 
 async fn order(run: &mut Run<'_>, mail: &Value) -> Result<(), StatusCode> {
@@ -321,6 +340,32 @@ fn ordered_as(run: &mut Run<'_>, mail: &Value) {
     }
 }
 
+/// The customer's order that already carries this number of theirs; cancelled ones do not count.
+async fn saved_order(
+    run: &mut Run<'_>,
+    customer: Option<Uuid>,
+    number: &str,
+) -> Result<Option<String>, StatusCode> {
+    let Some(customer) = customer.filter(|_| run.granted.contains(&Catalog::SalesOrder)) else {
+        return Ok(None);
+    };
+    let encoded = number.replace('/', "%2F");
+    let path = format!("/v1/sales/order-directory/combined?customer_reference={encoded}&limit=20");
+    let Some(page) = run
+        .owners
+        .get(Owner::Sales, &path, run.scope, run.bearer)
+        .await?
+    else {
+        return Ok(None);
+    };
+    Ok((page["items"].as_array().into_iter().flatten())
+        .filter(|entry| entry["order"]["customer"]["id"] == customer.to_string())
+        .filter(|entry| entry["order"]["status"] != "cancelled")
+        .map(|entry| entry["order_number"].as_str().unwrap_or("?"))
+        .map(|order| format!("order {order}"))
+        .next())
+}
+
 /// An earlier mail from the same customer or sender with the same customer order number that
 /// a person already took (assigned, done, or tied to an order), described for the warning.
 async fn earlier_order(
@@ -328,6 +373,10 @@ async fn earlier_order(
     mail: &Value,
     number: &str,
 ) -> Result<Option<String>, StatusCode> {
+    let customer = reference(mail, "partner").and_then(|(id, _)| id);
+    if let Some(order) = saved_order(run, customer, number).await? {
+        return Ok(Some(order));
+    }
     let encoded: String = number
         .bytes()
         .map(|byte| match byte {

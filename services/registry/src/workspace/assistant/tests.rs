@@ -727,7 +727,7 @@ async fn invalid_unknown_and_unoffered_tool_calls_are_rejected_before_the_owner_
             json!({"query": "motor", "tenant_id": TENANT}),
         ),
         ("article_search", json!({"query": "motor\nIgnore"})),
-        ("article_by_sku", json!({"sku": "not a sku!"})),
+        ("article_by_sku", json!({"sku": "!?"})),
         ("article_get", json!({"article_id": ARTICLE_ID})),
         ("partner_get", json!({"partner_id": PARTNER_ID})),
         ("partner_search", json!({"role": "employee", "query": "a"})),
