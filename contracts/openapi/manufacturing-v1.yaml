@@ -1191,7 +1191,8 @@ paths:
         calculated hours is ready at the end of the queue of getWorkload, where nobody waits for it. If that is too
         late for its delivery date, two more ways are worked out: in front of what is due later, or of everybody if
         that is not enough, with the orders that would then be too late; and with more hours at one machine group,
-        where again nobody waits. Nothing is saved and nothing is reserved; tryWorkload takes the other hours and
+        where again nobody waits. Delivery times of parts are not included. Nothing is saved and nothing is reserved;
+        tryWorkload takes the other hours and
         putMachineGroups saves them.
       parameters:
         - $ref: '#/components/parameters/Tenant'
