@@ -259,6 +259,7 @@ def main():
     assistant_tools(supplier, foreign)
     versions(foreign)
     merge()
+    further_suppliers(foreign)
     print("Master Data Article commercial checks passed")
 
 
@@ -279,6 +280,91 @@ def merge():
     assert status == 200 and relations["recommendation"]["article_id"] == kept["id"], relations
     back = {"duplicate_id": kept["id"], "kept_id": duplicate["id"]}
     assert call("/v1/articles:merge", back, bearer=steward)[0] == 422
+
+
+def further_suppliers(foreign):
+    """One article, several suppliers: each with its own number, price and lead time."""
+    steward = token(subject="synthetic-article-steward")
+    clerk = token(subject="synthetic-article-clerk")
+    first, second, third = (register_partner(["supplier"]) for _ in range(3))
+    number = f"KL {uuid4().hex[:10]}"
+    part = register_article("Synthetic deep groove ball bearing")
+    path = f"/v1/articles/{part['id']}"
+    status, _, part = call(f"{path}/set-commercial", {
+        "expected_revision": 1, "kind": "bought_in_part", "purchase_price": price("4.2"),
+        "preferred_supplier": {"partner_id": first, "lead_time_days": 2, "supplier_article_number": "6204-2RS"}})
+    assert status == 200, part
+    others = [{"partner_id": second, "lead_time_days": 9, "supplier_article_number": number,
+               "purchase_price": price("3.1"),
+               "purchase_price_breaks": [{"from": {"value": "100", "unit": "EA"}, "price": price("2.9")}]},
+              {"partner_id": third, "lead_time_days": 1}]
+    command = {"expected_revision": 2, "suppliers": others}
+    further = f"{path}/further-suppliers"
+    assert call(further, command, method="PUT", bearer=token(subject="synthetic-reader"))[0] == 403
+    assert call(further, command, method="PUT", bearer=clerk)[0] == 403
+    assert call(further, command, method="PUT", **foreign)[0] == 404
+    for wrong in ([{**others[1], "partner_id": first}], [others[1], others[1]],
+                  [{**others[1], "partner_id": register_partner(["customer"])}], [{**others[1], "lead_time_days": 366}]):
+        status, _, problem = call(further, {**command, "suppliers": wrong}, method="PUT")
+        assert status == 422 and is_problem(problem, 422), (wrong, status, problem)
+    status, _, part = call(further, command, method="PUT")
+    assert status == 200 and part["commercial"]["further_suppliers"] == others, part
+    assert call(further, command, method="PUT")[0] == 409
+    # Every supplier's number finds the article, in the search and for the supplier's mail.
+    for query, found in ((f"supplier={second}&supplier_article_number={number.replace(' ', '%20')}", 1),
+                         (f"supplier={first}&supplier_article_number=6204-2RS", 1),
+                         (f"supplier={third}", 1), (f"supplier={first}&supplier_article_number=X", 0),
+                         (f"preferred_supplier={second}", 0)):
+        status, _, listed = call(f"/v1/articles?{query}")
+        assert status == 200 and len(listed["items"]) == found, (query, listed)
+    for search in ("/v1/articles:search", "/v1/articles:search-page"):
+        status, _, hits = call(search, {"query": number})
+        rows = hits.get("matches") or hits.get("items")
+        assert status == 200 and [row["sku"] for row in rows] == [part["sku"]], (search, hits)
+    # Who may not see purchase prices gets none, and an edit keeps them.
+    seen = call(path, bearer=clerk)[2]["commercial"]["further_suppliers"]
+    assert seen[0] == {key: others[0][key] for key in ("partner_id", "lead_time_days", "supplier_article_number")}, seen
+    status, _, part = call(further, {"expected_revision": 3, "suppliers": [{**seen[0], "lead_time_days": 7}, seen[1]]},
+                           method="PUT", bearer=clerk)
+    assert status == 200, part
+    others[0]["lead_time_days"] = 7
+    assert call(path)[2]["commercial"]["further_suppliers"] == others
+    for bearer, told in ((None, True), (clerk, False)):
+        status, _, table = call("/v1/assistant/tools/article_prices", {"sku": part["sku"]},
+                                **({"bearer": bearer} if bearer else {}))
+        text = table["rows"][0]["further_suppliers"]
+        assert number in text and ("3.1 EUR" in text) is told, table
+    # Another preferred supplier brings its price; the one before keeps its own terms.
+    prefer = f"{path}/prefer-supplier"
+    assert call(prefer, {"expected_revision": 4, "partner_id": third})[0] == 422
+    assert call(prefer, {"expected_revision": 4, "partner_id": second}, bearer=clerk)[0] == 403
+    status, _, part = call(prefer, {"expected_revision": 4, "partner_id": second})
+    facts = part["commercial"]
+    assert status == 200 and facts["purchase_price"] == price("3.1") and facts["preferred_supplier"] == {
+        "partner_id": second, "lead_time_days": 7, "supplier_article_number": number}, part
+    assert facts["further_suppliers"][0] == {"partner_id": first, "lead_time_days": 2,
+                                             "supplier_article_number": "6204-2RS", "purchase_price": price("4.2")}
+    # The ordinary write keeps them and takes the new preferred one off the list.
+    status, _, part = call(f"{path}/set-commercial", {
+        "expected_revision": 5, "kind": "bought_in_part", "purchase_price": price("4"),
+        "preferred_supplier": {"partner_id": third, "lead_time_days": 1}})
+    assert status == 200 and [own["partner_id"] for own in part["commercial"]["further_suppliers"]] == [first], part
+    # The same part entered once per supplier: the kept article learns who else sells it.
+    duplicate = register_article("Synthetic ball bearing 20x47")
+    assert call(f"/v1/articles/{duplicate['id']}/set-commercial", {
+        "expected_revision": 1, "kind": "bought_in_part", "purchase_price": price("3.1"),
+        "preferred_supplier": {"partner_id": second, "lead_time_days": 9, "supplier_article_number": number}})[0] == 200
+    status, _, merged = call("/v1/articles:merge", {"duplicate_id": duplicate["id"], "kept_id": part["id"]}, bearer=steward)
+    assert status == 200 and merged["moved_suppliers"] == 1, merged
+    learned = call(path)[2]["commercial"]["further_suppliers"]
+    assert [own["partner_id"] for own in learned] == [first, second] and learned[1]["purchase_price"] == price("3.1"), learned
+    # A supplier entered twice becomes one, once at each article.
+    for left, kept, expected in ((second, first, [first]), (first, third, [])):
+        status, _, merged = call("/v1/partners:merge", {"duplicate_id": left, "kept_id": kept})
+        assert status == 200, merged
+        now = call(path)[2]["commercial"]
+        assert [own["partner_id"] for own in now.get("further_suppliers", [])] == expected, now
+        assert now["preferred_supplier"]["partner_id"] == third, now
 
 
 def assistant_tools(supplier, foreign):

@@ -2,7 +2,7 @@
 //! Article costs at which supplier. Registry discovers them at `GET /v1/assistant/tools`; each
 //! runs with the caller's own credentials and permission.
 use crate::{
-    article_commercial::{Kind, PriceBreak, price_at},
+    article_commercial::{FurtherSupplier, Kind, PriceBreak, price_at},
     article_search::Query,
     classification::{self, CLASSIFICATION_READ, technical_data},
     domain::{Article, Scope},
@@ -118,9 +118,10 @@ fn vat_word(price: Option<&UnitPrice>, includes_vat: bool) -> Option<&'static st
 fn article_prices() -> Spec {
     Spec {
         name: "article_prices".into(),
-        description: "What an article costs: its sales price and the purchase price, lead time \
-                      and article number at its preferred supplier, with quantity breaks \
-                      (Staffelpreise). Give quantity for the price that applies to it."
+        description: "What an article costs and who sells it: its sales price and the purchase \
+                      price, lead time and article number at its preferred supplier, with \
+                      quantity breaks (Staffelpreise), and the other suppliers. Give quantity \
+                      for the price that applies to it."
             .into(),
         permission: ARTICLE_READ.into(),
         kind: "article".into(),
@@ -168,6 +169,7 @@ fn article_prices() -> Spec {
                 ColumnType::Text,
             ),
             Column::new("lead_time_days", "Lead time (days)", ColumnType::Number),
+            Column::new("further_suppliers", "Other suppliers", ColumnType::Text),
         ],
     }
 }
@@ -325,7 +327,7 @@ async fn run(auth: &Auth, store: &Store, name: &str, headers: &HeaderMap, body: 
                 let total = rows.len() as u64;
                 Ok(Ok(Table::new(&spec, arguments, rows, total)))
             }
-            _ => prices(store, scope, &spec, arguments, partners).await,
+            _ => prices(store, scope, &spec, arguments, (partners, sees)).await,
         }
     })
     .await;
@@ -562,12 +564,40 @@ async fn search(
     Ok(Ok(Table::new(spec, arguments, rows, total)))
 }
 
+/// The other suppliers in one cell: "Muster GmbH, no. 4711, 12.5 EUR per 1 EA, 5 days; …".
+fn further_text(
+    suppliers: &[FurtherSupplier],
+    names: &BTreeMap<Uuid, String>,
+    sees: bool,
+) -> String {
+    let one = |supplier: &FurtherSupplier| {
+        let mut parts = vec![
+            names
+                .get(&supplier.partner_id)
+                .cloned()
+                .unwrap_or_else(|| "name not readable".to_owned()),
+        ];
+        if let Some(number) = &supplier.supplier_article_number {
+            parts.push(format!("no. {number}"));
+        }
+        if let Some(price) = supplier.purchase_price.as_ref().filter(|_| sees) {
+            parts.push(format!(
+                "{} {} per {} {}",
+                price.amount, price.currency, price.per.value, price.per.unit
+            ));
+        }
+        parts.push(format!("{} days", supplier.lead_time_days));
+        parts.join(", ")
+    };
+    suppliers.iter().map(one).collect::<Vec<_>>().join("; ")
+}
+
 async fn prices(
     store: &Store,
     scope: Scope,
     spec: &Spec,
     arguments: Map<String, Value>,
-    partners: bool,
+    (partners, sees): (bool, bool),
 ) -> Outcome {
     let mut skus = texts(&arguments, "skus").unwrap_or_default();
     if let Some(sku) = arguments.get("sku").and_then(Value::as_str) {
@@ -584,16 +614,10 @@ async fn prices(
     articles.sort_by_key(|article| skus.iter().position(|sku| *sku == article.sku));
     let suppliers: Vec<Uuid> = articles
         .iter()
-        .filter_map(|article| {
-            Some(
-                article
-                    .commercial
-                    .as_ref()?
-                    .facts
-                    .preferred_supplier
-                    .as_ref()?
-                    .partner_id,
-            )
+        .filter_map(|article| Some(&article.commercial.as_ref()?.facts))
+        .flat_map(|facts| {
+            let preferred = facts.preferred_supplier.iter().map(|own| own.partner_id);
+            preferred.chain(facts.further_suppliers.iter().map(|own| own.partner_id))
         })
         .collect();
     let names = if partners {
@@ -611,7 +635,11 @@ async fn prices(
         .iter()
         .filter(|article| {
             let facts = article.commercial.as_ref().map(|own| &own.facts);
-            facts.is_none_or(|own| own.kind != Kind::Service && own.preferred_supplier.is_none())
+            facts.is_none_or(|own| {
+                own.kind != Kind::Service
+                    && own.preferred_supplier.is_none()
+                    && own.further_suppliers.is_empty()
+            })
         })
         .map(|article| article.sku.as_str())
         .take(10)
@@ -643,6 +671,9 @@ async fn prices(
                 "supplier": supplier.and_then(|s| names.get(&s.partner_id)),
                 "supplier_article_number": supplier.and_then(|s| s.supplier_article_number.as_ref()),
                 "lead_time_days": supplier.map(|s| s.lead_time_days),
+                "further_suppliers": facts
+                    .map(|f| further_text(&f.further_suppliers, &names, sees))
+                    .filter(|text| !text.is_empty()),
             }))
         })
         .collect();

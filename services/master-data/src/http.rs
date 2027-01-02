@@ -387,6 +387,10 @@ impl CommercialView {
         if !sees {
             commercial.facts.purchase_price = None;
             commercial.facts.purchase_price_breaks = Vec::new();
+            for supplier in &mut commercial.facts.further_suppliers {
+                supplier.purchase_price = None;
+                supplier.purchase_price_breaks = Vec::new();
+            }
         }
         Self {
             sales_price_includes_vat: includes_vat && commercial.facts.sales_price.is_some(),
@@ -596,6 +600,8 @@ struct ArticleListQuery {
     with_preferred_supplier: Option<bool>,
     /// Only Articles with this preferred supplier, and with its own number for them.
     preferred_supplier: Option<Uuid>,
+    /// Only Articles this supplier sells, preferred or not.
+    supplier: Option<Uuid>,
     supplier_article_number: Option<String>,
 }
 
@@ -634,7 +640,8 @@ async fn list(
     }
     let supplier_article_number = query.supplier_article_number.as_deref();
     if supplier_article_number.is_some_and(|number| {
-        query.preferred_supplier.is_none() || !valid_supplier_article_number(number)
+        (query.preferred_supplier.is_none() && query.supplier.is_none())
+            || !valid_supplier_article_number(number)
     }) {
         return problem(StatusCode::BAD_REQUEST, "Invalid supplier article number");
     }
@@ -664,6 +671,7 @@ async fn list(
                 with_minimum_stock: query.minimum_stock == Some(true),
                 with_preferred_supplier: query.with_preferred_supplier,
                 preferred_supplier: query.preferred_supplier,
+                supplier: query.supplier,
                 supplier_article_number,
             },
             order,

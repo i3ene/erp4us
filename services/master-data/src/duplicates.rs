@@ -10,7 +10,7 @@ use crate::{
     article_search::normalize_name,
     domain::Scope,
     http::{authorize, problem, unavailable},
-    store::{ATTRIBUTE_TEXT, Store, attribute_texts},
+    store::{Store, attribute_texts, searched_projection, supplier_numbers},
 };
 use axum::{
     Extension, Json, Router,
@@ -162,7 +162,7 @@ struct Keys {
     name: String,
     exact: String,
     sku: Option<String>,
-    supplier_number: Option<String>,
+    supplier_numbers: BTreeSet<String>,
     attributes: Option<String>,
     domain: Option<String>,
 }
@@ -233,14 +233,14 @@ fn pair_key(left: Uuid, right: Uuid) -> String {
 /// The candidate pairs of a set of records, by the keys they share.
 fn candidates(kind: Kind, records: &[Keys], dismissed: &HashSet<String>) -> Vec<Candidate> {
     let mut reasons: BTreeMap<(usize, usize), BTreeSet<Reason>> = BTreeMap::new();
-    let mut bucket = |reason: Reason, key: fn(&Keys) -> Option<&str>| {
+    let mut bucket = |reason: Reason, keys: fn(&Keys) -> Vec<&str>| {
         let most = match reason {
             Reason::SameMailDomain => MAX_DOMAIN,
             _ => MAX_BUCKET,
         };
         let mut groups: BTreeMap<&str, Vec<usize>> = BTreeMap::new();
         for (index, record) in records.iter().enumerate() {
-            if let Some(value) = key(record).filter(|value| !value.is_empty()) {
+            for value in keys(record).into_iter().filter(|value| !value.is_empty()) {
                 groups.entry(value).or_default().push(index);
             }
         }
@@ -252,14 +252,20 @@ fn candidates(kind: Kind, records: &[Keys], dismissed: &HashSet<String>) -> Vec<
             }
         }
     };
-    bucket(Reason::SameName, |keys| Some(keys.exact.as_str()));
-    bucket(Reason::SimilarName, |keys| Some(keys.name.as_str()));
-    bucket(Reason::SimilarSku, |keys| keys.sku.as_deref());
-    bucket(Reason::SameSupplierArticleNumber, |keys| {
-        keys.supplier_number.as_deref()
+    bucket(Reason::SameName, |keys| vec![keys.exact.as_str()]);
+    bucket(Reason::SimilarName, |keys| vec![keys.name.as_str()]);
+    bucket(Reason::SimilarSku, |keys| {
+        keys.sku.as_deref().into_iter().collect()
     });
-    bucket(Reason::SameAttributes, |keys| keys.attributes.as_deref());
-    bucket(Reason::SameMailDomain, |keys| keys.domain.as_deref());
+    bucket(Reason::SameSupplierArticleNumber, |keys| {
+        keys.supplier_numbers.iter().map(String::as_str).collect()
+    });
+    bucket(Reason::SameAttributes, |keys| {
+        keys.attributes.as_deref().into_iter().collect()
+    });
+    bucket(Reason::SameMailDomain, |keys| {
+        keys.domain.as_deref().into_iter().collect()
+    });
     let mut found: Vec<Candidate> = reasons
         .into_iter()
         .filter_map(|((left, right), reasons)| {
@@ -354,22 +360,15 @@ fn article_keys(row: &Document) -> Option<Keys> {
     let id = uuid_of(row, "_id")?;
     let sku = row.get_str("sku").ok()?.to_owned();
     let name = row.get_str("name").ok()?.to_owned();
-    let supplier = text_at(
-        row,
-        &[
-            "commercial",
-            "preferred_supplier",
-            "supplier_article_number",
-        ],
-    );
+    let numbers = supplier_numbers(row);
     let mut attributes = attribute_texts(row);
     attributes.sort();
     attributes.dedup();
     let mut facts = Vec::new();
-    if let Some(number) = &supplier {
+    if !numbers.is_empty() {
         facts.push(Fact {
             key: "supplier_article_number",
-            value: number.clone(),
+            value: numbers.join(", "),
         });
     }
     if !attributes.is_empty() {
@@ -382,7 +381,7 @@ fn article_keys(row: &Document) -> Option<Keys> {
         name: name_key(&name, false),
         exact: name.trim().to_lowercase(),
         sku: Some(compact(&sku)),
-        supplier_number: supplier.as_deref().map(compact),
+        supplier_numbers: numbers.iter().map(|number| compact(number)).collect(),
         // Two values or more: a single shared value (a colour) is common.
         attributes: (attributes.len() >= 2).then(|| attributes.join("\u{1f}").to_lowercase()),
         domain: None,
@@ -433,7 +432,7 @@ fn partner_keys(row: &Document) -> Option<Keys> {
         name: name_key(&name, true),
         exact: name.trim().to_lowercase(),
         sku: None,
-        supplier_number: None,
+        supplier_numbers: BTreeSet::new(),
         attributes: None,
         domain: contact.as_deref().and_then(mail_domain),
         record: Record {
@@ -451,10 +450,11 @@ async fn load(
     kind: Kind,
 ) -> mongodb::error::Result<(Vec<Keys>, bool)> {
     let (collection, projection) = match kind {
-        Kind::Article => (
-            store.articles().clone_with_type::<Document>(),
-            doc! {"sku": 1, "name": 1, "commercial.preferred_supplier": 1, ATTRIBUTE_TEXT: 1, "management.lifecycle": 1},
-        ),
+        Kind::Article => (store.articles().clone_with_type::<Document>(), {
+            let mut fields = doc! {"sku": 1, "name": 1, "management.lifecycle": 1};
+            fields.extend(searched_projection());
+            fields
+        }),
         Kind::Partner => (
             store.database().collection::<Document>("partners"),
             doc! {"code": 1, "name": 1, "roles": 1, "profile.contact": 1, "profile.address.city": 1},
@@ -638,6 +638,25 @@ mod tests {
         assert_eq!(found[1].reasons, [Reason::SameSupplierArticleNumber]);
         let ignored = HashSet::from([pair_key(Uuid::from_u128(2), Uuid::from_u128(1))]);
         assert_eq!(candidates(Kind::Article, &records, &ignored).len(), 1);
+    }
+
+    #[test]
+    fn articles_meet_by_the_number_of_a_further_supplier() {
+        let mut row = doc! {"_id": Uuid::from_u128(1).to_string(), "sku": "PRT-1", "name": "Lager"};
+        row.insert(
+            "commercial",
+            doc! {
+                "preferred_supplier": {"supplier_article_number": "A-1"},
+                "further_suppliers": [{"lead_time_days": 3}, {"supplier_article_number": "LG-20/7"}],
+            },
+        );
+        let records = vec![
+            article_keys(&row).unwrap(),
+            article(2, "PRT-2", "Rillenkugellager", Some("LG 20 7")),
+        ];
+        let found = candidates(Kind::Article, &records, &HashSet::new());
+        assert_eq!(found[0].reasons, [Reason::SameSupplierArticleNumber]);
+        assert_eq!(found[0].records[0].facts[0].value, "A-1, LG-20/7");
     }
 
     #[test]

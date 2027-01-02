@@ -279,6 +279,24 @@ class Functions:
             "purchase": {"pack_rule_revision": rule["revision"], "increment": "1"}}, expect=(201,))
         self.count("articles_in_cartons")
 
+    def other_suppliers(self):
+        """The same part from three suppliers, each under its own number: one dearer and quicker,
+        one cheaper and slower."""
+        article = self.history.article(self.text["carton"][0])
+        price = article["commercial"]["purchase_price"]
+        preferred = article["commercial"].get("preferred_supplier", {}).get("partner_id")
+        others = [self.history.ids[p["code"]] for p in self.history.data["partners"] if "supplier" in p["roles"]]
+        others = [partner for partner in others if partner != preferred][:2]
+        terms = (("FK-400-12", "1.08", 1), ("7000 418", "0.94", 21))
+        self.master.call("PUT", f"/v1/articles/{article['id']}/further-suppliers", {
+            "expected_revision": article["revision"], "suppliers": [
+                {"partner_id": partner, "lead_time_days": days, "supplier_article_number": number,
+                 "purchase_price": {**price, "amount": format(
+                     (Decimal(price["amount"]) * Decimal(factor)).quantize(Decimal("0.01"), ROUND_HALF_UP).normalize(),
+                     "f")}}
+                for partner, (number, factor, days) in zip(others, terms)]})
+        self.count("articles_with_further_suppliers")
+
     def sales_texts(self):
         for sku, text in ((self.goods[0], self.text["goods_text"]), (self.text["flat"][0], self.text["flat_text"])):
             article = self.history.article(sku)
@@ -685,7 +703,7 @@ class Functions:
         if self.sales.call("GET", offer, expect=(200, 404))[0] == 200:
             return
         steps = [self.flat_rate, self.sales_texts, self.quotations, self.direct_order, self.calculations,
-                 self.cartons, self.look_alikes, self.talks, self.kanban]
+                 self.cartons, self.other_suppliers, self.look_alikes, self.talks, self.kanban]
         if self.history.documents is not None:
             steps.append(self.inbox)
         if self.history.manufacturing is not None and not self.shop:

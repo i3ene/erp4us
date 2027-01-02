@@ -313,7 +313,7 @@ async fn find_article(
     };
     for number in numbers {
         let query = form_urlencoded::Serializer::new(String::new())
-            .append_pair("preferred_supplier", supplier)
+            .append_pair("supplier", supplier)
             .append_pair("supplier_article_number", number)
             .append_pair("limit", "2")
             .finish();

@@ -1741,6 +1741,11 @@ for invalid in (
 ):
     assert not set_commercial.is_valid({**commercial_command, **invalid}), invalid
 set_commercial.validate({**commercial_command, "minimum_stock": None})
+further_suppliers = validator("article-commercial-v1.json")
+further_example = api["paths"]["/v1/articles/{id}/further-suppliers"]["put"]["requestBody"]["content"][
+    "application/json"]["example"]["suppliers"]
+further_suppliers.validate({"kind": "goods", "further_suppliers": further_example})
+assert not further_suppliers.is_valid({"kind": "goods", "further_suppliers": [{**further_example[0], "lead_time_days": 366}]})
 assert commercial_operation["responses"]["200"]["content"]["application/json"]["schema"] == {
     "$ref": "../schemas/article-v1.json"}
 article_validator = validator("article-v1.json")

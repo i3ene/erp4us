@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Not Another Business System — Master Data
-  version: 0.26.0
+  version: 0.27.0
   description: >
     Articles, their versions, classification, units, pack rules, suppliers and customers, and the
     company profile, scoped to the verified tenant and organization. Boolean, numeric-range and
@@ -957,8 +957,12 @@ paths:
           description: Only Articles with this preferred supplier (partner ID).
           schema: { type: string, format: uuid }
         - in: query
+          name: supplier
+          description: Only Articles this supplier (partner ID) sells, as the preferred or a further one.
+          schema: { type: string, format: uuid }
+        - in: query
           name: supplier_article_number
-          description: Exact number the supplier uses for the Article. Requires `preferred_supplier`; suppliers may share numbers.
+          description: Exact number the supplier uses for the Article. Requires `supplier` or `preferred_supplier`; suppliers may share numbers.
           schema: { type: string, minLength: 1, maxLength: 64 }
         - in: query
           name: after_name
@@ -1487,6 +1491,94 @@ paths:
         '422': { $ref: '#/components/responses/Problem' }
         '500': { $ref: '#/components/responses/Problem' }
         '503': { $ref: '#/components/responses/Problem' }
+  /v1/articles/{id}/further-suppliers:
+    parameters:
+      - $ref: '#/components/parameters/Tenant'
+      - $ref: '#/components/parameters/Organization'
+      - $ref: '#/components/parameters/ArticleId'
+    put:
+      operationId: setArticleFurtherSuppliers
+      description: >
+        Requires master-data.article-commercial.write. Replaces who else sells the Article beside its preferred
+        supplier, each with lead time, own article number and purchase price (up to 10), if expected_revision
+        matches, and increments the Article revision. [] clears them. Proposals buy from the preferred supplier
+        only; a purchase order a person states for another one takes its number, price and lead time from here.
+        setArticleCommercial keeps the list and takes a new preferred supplier off it. A supplier stands once at
+        an Article and must have the supplier role (422); never for a service. From a caller without
+        master-data.purchase-price.read a price is refused (403) and stored ones are kept. Request bodies are
+        limited to 32 KiB.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [expected_revision, suppliers]
+              properties:
+                expected_revision: { type: integer, minimum: 1, maximum: 4294967294 }
+                suppliers: { $ref: ../schemas/article-commercial-v1.json#/properties/further_suppliers }
+            example:
+              expected_revision: 4
+              suppliers:
+                - partner_id: 2f5d1c0e-8a5b-4f0b-9a68-3a1d4f7f2c11
+                  lead_time_days: 9
+                  supplier_article_number: KL 20x47
+                  purchase_price: { amount: '3.1', currency: EUR, per: { value: '1', unit: EA } }
+      responses:
+        '200':
+          description: The Article with its new revision and commercial facts.
+          content:
+            application/json:
+              schema: { $ref: ../schemas/article-v1.json }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '413': { $ref: '#/components/responses/Problem' }
+        '415': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '503': { $ref: '#/components/responses/Problem' }
+  /v1/articles/{id}/prefer-supplier:
+    parameters:
+      - $ref: '#/components/parameters/Tenant'
+      - $ref: '#/components/parameters/Organization'
+      - $ref: '#/components/parameters/ArticleId'
+    post:
+      operationId: preferArticleSupplier
+      description: >
+        Requires master-data.article-commercial.write and master-data.purchase-price.read. Makes one of the further
+        suppliers the preferred one: its price with quantity breaks becomes the Article's purchase price. The
+        supplier preferred so far takes its place in the list with its own number, price and breaks, so the
+        change can be turned back. 422 if the supplier is not recorded at the Article, or has no price while the
+        Article has a purchase price.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [expected_revision, partner_id]
+              properties:
+                expected_revision: { type: integer, minimum: 1, maximum: 4294967294 }
+                partner_id: { type: string, format: uuid }
+      responses:
+        '200':
+          description: The Article with its new revision and commercial facts.
+          content:
+            application/json:
+              schema: { $ref: ../schemas/article-v1.json }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '413': { $ref: '#/components/responses/Problem' }
+        '415': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '503': { $ref: '#/components/responses/Problem' }
   /v1/articles/{id}/sales-text:
     parameters:
       - $ref: '#/components/parameters/Tenant'
@@ -1706,8 +1798,9 @@ paths:
       description: >
         Requires master-data.article.merge. Merges a duplicate Article into the one a person keeps, in one
         transaction: the kept Article becomes the duplicate's approved replacement (preferred unless another one
-        already is), the duplicate becomes obsolete with the reason "Merged into SKU", and its pictures move behind
-        the kept Article's own while it holds fewer than 12. Its tags move over beforehand, up to 20. Nothing in
+        already is), the duplicate becomes obsolete with the reason "Merged into SKU", its pictures move behind
+        the kept Article's own while it holds fewer than 12, and its suppliers with number, price and lead time
+        become further suppliers of the kept Article while it has fewer than 10. Its tags move over beforehand, up to 20. Nothing in
         another service is rewritten: documents keep naming the duplicate, which stays readable and points to its
         successor. A merged duplicate is no longer a duplicate candidate. Repeating the merge answers 200 with
         replayed true; an obsolete or blocked Article cannot be kept (422).
@@ -1738,7 +1831,7 @@ paths:
       description: >
         Requires master-data.partner.merge. Merges a duplicate customer or supplier into the partner a person
         keeps: its tags (up to 20) and its commercial roles move over and it is marked merged_into the kept partner,
-        which then lists it under merged. Articles with the duplicate as preferred supplier now name the kept partner. A
+        which then lists it under merged. Articles with the duplicate as a supplier now name the kept partner. A
         merged partner stays readable by ID, so orders and documents in other services keep their reference, but it
         leaves listPartners, searchPartners and the duplicate candidates. Repeating the merge answers 200 with
         replayed true; a partner merged itself cannot be kept (422).
@@ -3419,12 +3512,13 @@ components:
     DuplicateMerged:
       type: object
       additionalProperties: false
-      required: [kept, merged, moved_tags, moved_images, replayed]
+      required: [kept, merged, moved_tags, moved_images, moved_suppliers, replayed]
       properties:
         kept: { $ref: '#/components/schemas/MergedSide' }
         merged: { $ref: '#/components/schemas/MergedSide' }
         moved_tags: { type: integer, minimum: 0 }
         moved_images: { type: integer, minimum: 0, description: Always 0 for partners }
+        moved_suppliers: { type: integer, minimum: 0, description: Always 0 for partners }
         replayed: { type: boolean }
     MergedSide:
       type: object
