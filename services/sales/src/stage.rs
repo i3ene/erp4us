@@ -569,14 +569,16 @@ fn stage_of(
             return Some(card);
         }
         ShipmentStatus::PartlyShipped | ShipmentStatus::NotShipped => {
-            // Services need no parts: they only wait to be done.
             let goods = shipped.as_ref().is_some_and(goods_open);
-            card.stage = if !goods || supply.is_some_and(|supply| supply.shippable) {
+            card.stage = if supply.is_some_and(|supply| supply.shippable) {
                 SHIPMENT
             } else if supply.is_some_and(Supply::producing) {
                 PRODUCTION
-            } else {
+            } else if goods {
                 PROCUREMENT_STAGE
+            } else {
+                // Services need no parts: they only wait to be done.
+                SHIPMENT
             }
             .to_owned();
         }
@@ -1431,6 +1433,14 @@ pub(crate) fn owner(scope: Scope) -> OwnerScope {
     }
 }
 
+/// Confirmed, with goods to be shipped or services to be done.
+fn in_progress(order: &SavedOrder) -> bool {
+    let current = order.current();
+    current.status() == Status::Confirmed
+        && fulfillment(&current, &order.shipments, &order.services_done)
+            .is_some_and(|state| state.status != ShipmentStatus::Shipped)
+}
+
 /// Whether Procurement is needed to place the order: confirmed and goods still to be shipped.
 fn needs_supply(order: &SavedOrder) -> bool {
     let current = order.current();
@@ -1438,6 +1448,18 @@ fn needs_supply(order: &SavedOrder) -> bool {
         && fulfillment(&current, &order.shipments, &order.services_done)
             .as_ref()
             .is_some_and(goods_open)
+}
+
+/// Services need no parts, but their work can end too late all the same.
+fn add_work(order: &SavedOrder, supply: &mut Option<Supply>, work: Option<Work>) {
+    if let Some(supply) = supply {
+        supply.work = work;
+    } else if work.is_some() && !needs_supply(order) {
+        *supply = Some(Supply {
+            work,
+            ..Supply::default()
+        });
+    }
 }
 
 /// The cards of these orders, reading Procurement for those not shipped in full yet, and
@@ -1480,9 +1502,7 @@ async fn cards(
         .collect()
         .await;
     for (order, supply) in orders.iter().zip(&mut supplies) {
-        if let Some(supply) = supply {
-            supply.work = work.remove(&order.draft.id);
-        }
+        add_work(order, supply, work.remove(&order.draft.id));
     }
     let builds = |supply: &Supply| {
         supply.assembling || supply.work.as_ref().is_some_and(|w| w.open || w.begun)
@@ -1654,7 +1674,7 @@ async fn one(
         .company_today(reader.scope)
         .await
         .map_err(storage)?;
-    let work = if needs_supply(&order) {
+    let work = if in_progress(&order) {
         work(&reader.bearer, owner(reader.scope)).await
     } else {
         BTreeMap::new()
@@ -1805,6 +1825,48 @@ mod tests {
         });
         let billing = (INVOICING.into(), "sales-order.next.invoice".into());
         assert_eq!(step(&order), billing);
+    }
+
+    #[test]
+    fn work_that_ends_too_late_puts_an_order_of_services_at_risk() {
+        let order = services_only(confirmed("2027-01-05"));
+        let card = |late: Option<&str>| {
+            let mut supply = None;
+            let work = Work {
+                open: true,
+                late: late.map(str::to_owned),
+                ..Work::default()
+            };
+            add_work(&order, &mut supply, Some(work));
+            let card = derive(&order, &[], supply.as_ref(), today()).unwrap();
+            let step = next(&card).0.to_owned();
+            (card.stage, card.severity, step)
+        };
+        assert!(in_progress(&order));
+        assert_eq!(
+            card(Some("2027-01-08")),
+            (
+                PRODUCTION.to_owned(),
+                Health::AtRisk,
+                "sales-order.next.advance-work".to_owned()
+            )
+        );
+        assert_eq!(
+            card(None),
+            (
+                PRODUCTION.to_owned(),
+                Health::Ok,
+                "sales-order.next.finish-work".to_owned()
+            )
+        );
+        // What Procurement could not say about goods stays unknown.
+        let mut unknown = None;
+        add_work(
+            &confirmed("2027-01-05"),
+            &mut unknown,
+            Some(Work::default()),
+        );
+        assert!(unknown.is_none());
     }
 
     /// The order with its line sold in hours instead.
