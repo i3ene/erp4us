@@ -657,7 +657,8 @@ pub(super) fn open_items(table: &nabs_assistant_tools::Table) -> Vec<Citation> {
         .collect()
 }
 
-/// Links to the records a short owner table names: an invoice, or a delivered product's file.
+/// Links to the records a short owner table names: an invoice, a partner's file, or a delivered
+/// product's.
 pub(super) fn linked(table: &nabs_assistant_tools::Table) -> Vec<Citation> {
     const FEW: usize = 5;
     let (service, resource, id, name, path) = match table.kind.as_str() {
@@ -675,6 +676,11 @@ pub(super) fn linked(table: &nabs_assistant_tools::Table) -> Vec<Citation> {
             "serial_number",
             "/v1/inventory/instances/",
         ),
+        super::partner::TOOL => {
+            let named = table.rows.first();
+            let link = named.and_then(|row| partner(&Value::Object(row.clone())));
+            return link.into_iter().collect();
+        }
         _ => return Vec::new(),
     };
     let mut links: Vec<Citation> = Vec::new();

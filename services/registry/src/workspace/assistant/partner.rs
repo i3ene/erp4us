@@ -13,6 +13,8 @@ use nabs_record_file::{Entry, Severity};
 use serde_json::{Map, Value, json};
 
 pub(super) const TOOL: &str = "partner_file";
+/// The problems and warnings an answer names; a customer may have a hundred late orders.
+const NAMED: usize = 5;
 /// The latest notes an answer is made from.
 const NOTES: usize = 10;
 
@@ -105,6 +107,9 @@ pub(super) async fn run(
         "fact": "partner",
         "label": format!("{} {}", partner.code, partner.name),
         "key": partner.roles.join(","),
+        // For the link to the partner's page.
+        "partner_id": partner_id,
+        "code": partner.code,
     }))];
     rows.extend(rows_of(&parts));
     let total = rows.len() as u64;
@@ -437,10 +442,17 @@ pub(super) fn answer(table: &Table, code: &str, reliability: bool, english: bool
             );
         }
     } else {
-        let items: Vec<String> = exceptions
-            .iter()
+        let mut items: Vec<String> = (exceptions.iter().take(NAMED))
             .map(|row| exception(row, english))
             .collect();
+        if exceptions.len() > NAMED {
+            let more = exceptions.len() - NAMED;
+            items.push(pick(
+                english,
+                format!("{more} more"),
+                format!("{more} weitere"),
+            ));
+        }
         say(
             format!("To do: {}.", items.join("; ")),
             format!("Zu tun: {}.", items.join("; ")),
@@ -652,6 +664,36 @@ mod tests {
             text.contains("; Order SO-00000002: Delivery date has passed."),
             "{text}"
         );
+    }
+
+    #[test]
+    fn the_answer_names_a_few_points_and_links_the_partner() {
+        let mut parts = Parts::default();
+        for number in 1..=7 {
+            let order = format!("SO-0000000{number}");
+            parts.exceptions.push(partner_file::Exception {
+                severity: Severity::Warning,
+                record: RecordRef::new("sales-order", Uuid::from_u128(number), Some(&order)),
+                title: Title {
+                    key: "sales-order.reason.late".into(),
+                    params: Default::default(),
+                    text: "Delivery date has passed".into(),
+                },
+                next: None,
+                due: None,
+            });
+        }
+        let mut table = table(&parts);
+        let text = answer(&table, "K-10002", false, true);
+        assert!(
+            text.ends_with("Order SO-00000005: Delivery date has passed; 2 more."),
+            "{text}"
+        );
+        let id = Uuid::from_u128(9).to_string();
+        table.rows[0].extend(row(json!({"partner_id": id, "code": "K-10002"})));
+        let link = serde_json::to_value(super::super::tools::linked(&table)).unwrap();
+        assert_eq!(link[0]["label"], "K-10002");
+        assert_eq!(link[0]["ui"], format!("/partners/{id}"));
     }
 
     #[test]
