@@ -2101,7 +2101,8 @@ paths:
         ready_date, due_date, purchase_order, supplier, part; sales-order.next.propose-new-date with
         ready_date and due_date when no supplier can be asked), agree a new date or ship a late
         order, bring late work forward (sales-order.next.advance-work), remind an overdue invoice; else the stage's own step (wait
-        for goods, finish the work (sales-order.next.finish-work), ship, invoice, wait for payment). assignee names who took the card's current step over (Registry's
+        for goods, finish the work (sales-order.next.finish-work, with step once the
+        order has work steps), ship, invoice, wait for payment). assignee names who took the card's current step over (Registry's
         work items, read with the caller's token; left out when Registry is not there). Columns
         and summary count the orders matching customer_id and the due range; stage and severity
         select the cards. Reads never write.
