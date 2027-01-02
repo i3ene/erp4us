@@ -41,6 +41,7 @@ pub(crate) struct ArticleFilter<'a> {
     pub(crate) prefix: Option<&'a str>,
     pub(crate) name: Option<&'a str>,
     pub(crate) with_minimum_stock: bool,
+    pub(crate) with_preferred_supplier: Option<bool>,
     pub(crate) preferred_supplier: Option<Uuid>,
     pub(crate) supplier_article_number: Option<&'a str>,
 }
@@ -541,6 +542,12 @@ impl Store {
         }
         if filter.with_minimum_stock {
             selector.insert("commercial.minimum_stock", doc! { "$exists": true });
+        }
+        if let Some(supplied) = filter.with_preferred_supplier {
+            selector.insert(
+                "commercial.preferred_supplier",
+                doc! { "$exists": supplied },
+            );
         }
         if let Some(supplier) = filter.preferred_supplier {
             selector.insert(
