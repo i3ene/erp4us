@@ -79,6 +79,8 @@ pub(in crate::workspace) enum Question {
         code: String,
         reliability: bool,
     },
+    /// The people to talk to at a customer or supplier, by code or name.
+    Contacts(String),
     /// The suppliers by how reliably they deliver, the best or the worst first.
     SupplierReliability {
         best: bool,
@@ -1390,6 +1392,14 @@ pub(in crate::workspace) fn recognize(question: &str) -> Option<Lookup> {
         };
         return found(Question::PartnerFile { code, reliability }, language);
     }
+    if let Some((partner, english)) = partner::contact_question(text) {
+        let language = if english {
+            Language::English
+        } else {
+            Language::German
+        };
+        return found(Question::Contacts(partner), language);
+    }
     if let Some((best, language)) = reliability::recognize(text) {
         return found(Question::SupplierReliability { best }, language);
     }
@@ -1576,6 +1586,16 @@ pub(in crate::workspace) async fn answer(
                 return Ok(Err(Clarification::Unsupported));
             };
             (partner::answer(&table, &code, reliability, english), table)
+        }
+        Question::Contacts(name) => {
+            let asked = json!({"partner": name});
+            let Some(table) = run.call(partner::TOOL, asked).await? else {
+                return Ok(Err(Clarification::Unsupported));
+            };
+            // The sentence says it all.
+            let mut answer = run.finish(partner::contact_answer(&table, english), table);
+            answer.result = None;
+            return Ok(Ok(answer));
         }
         Question::SupplierReliability { best } => {
             let Some(table) = run.call(reliability::TOOL, json!({})).await? else {

@@ -22,8 +22,8 @@ pub(super) fn spec() -> Spec {
         description: "What is going on with one customer or supplier right now and what to do: \
                       revenue, open orders and quotations, what the customer still owes (open_items: \
                       count, amount and overdue), open and overdue purchase \
-                      orders, delivery reliability, the exceptions with their next step, and the latest \
-                      notes. Not for going through all partners: list_records does that."
+                      orders, delivery reliability, the exceptions with their next step, the contact \
+                      people and the latest notes. Not for going through all partners: list_records does that."
             .into(),
         permission: partner_file::READ.into(),
         kind: TOOL.into(),
@@ -62,7 +62,7 @@ fn row(value: Value) -> Map<String, Value> {
     }
 }
 
-/// The partner file of the partner with exactly this code, or the only one with this name, as rows.
+/// The partner file of the partner with exactly this code or name, or the only one found, as rows.
 pub(super) async fn run(
     spec: &Spec,
     arguments: Map<String, Value>,
@@ -90,13 +90,12 @@ pub(super) async fn run(
         .into_iter()
         .flatten()
         .find(|item| {
-            item.get("code")
-                .and_then(Value::as_str)
-                .is_some_and(|known| known.eq_ignore_ascii_case(&code))
+            let is = |key: &str| item[key].as_str().map(str::to_uppercase) == Some(code.clone());
+            is("code") || is("name")
         })
         .or_else(|| items.filter(|items| items.len() == 1)?.first())
-        .and_then(|item| item.get("id")?.as_str()?.parse().ok());
-    let Some(partner_id) = found else {
+        .and_then(|item| Some((item.get("id")?.as_str()?.parse().ok()?, item)));
+    let Some((partner_id, found)) = found else {
         return Ok(Table::new(spec, arguments, Vec::new(), 0));
     };
     let today = nabs_company_day::today();
@@ -106,9 +105,30 @@ pub(super) async fn run(
         "label": format!("{} {}", partner.code, partner.name),
         "key": partner.roles.join(","),
     }))];
+    rows.extend(contacts(found));
     rows.extend(rows_of(&parts));
     let total = rows.len() as u64;
     Ok(Table::new(spec, arguments, rows, total))
+}
+
+/// The people to talk to there, the main one first.
+fn contacts(partner: &Value) -> Vec<Map<String, Value>> {
+    let stored = partner["contacts"].as_array().into_iter().flatten();
+    stored
+        .map(|contact| {
+            let part = |key: &str| contact[key].as_str();
+            let name = part("name").unwrap_or("?");
+            let who = match part("role") {
+                Some(role) => format!("{name} ({role})"),
+                None => name.to_owned(),
+            };
+            let reached = [part("phone"), part("email").filter(|email| *email != name)];
+            let line: Vec<&str> = std::iter::once(who.as_str())
+                .chain(reached.into_iter().flatten())
+                .collect();
+            row(json!({"fact": "contact", "label": line.join(", ")}))
+        })
+        .collect()
 }
 
 fn rows_of(parts: &Parts) -> Vec<Map<String, Value>> {
@@ -223,6 +243,118 @@ pub(super) fn recognize(text: &str) -> Option<(String, bool, bool)> {
         }
     }
     None
+}
+
+/// What is asked for, after the words around it: "Wie ist die Telefonnummer von …".
+const ASKING: [&str; 16] = [
+    "wie ist die ",
+    "wie lautet die ",
+    "wie sind die ",
+    "was ist die ",
+    "wer ist der ",
+    "wer ist unser ",
+    "wer ist die ",
+    "wer ist ",
+    "zeig mir die ",
+    "zeige die ",
+    "gib mir die ",
+    "what is the ",
+    "what's the ",
+    "who is our ",
+    "who is the ",
+    "show me the ",
+];
+
+const CONTACT: [(&[&str], &[&str], bool); 2] = [
+    (
+        &[
+            "ansprechpartner",
+            "ansprechpartnerin",
+            "kontakt",
+            "kontakte",
+            "kontaktdaten",
+            "telefonnummer",
+            "telefon",
+            "e-mail-adresse",
+            "e-mail",
+            "mailadresse",
+        ],
+        &["von", "bei", "für"],
+        false,
+    ),
+    (
+        &[
+            "contact person",
+            "contact",
+            "contacts",
+            "phone number",
+            "email address",
+            "e-mail address",
+            "email",
+        ],
+        &["of", "at", "for"],
+        true,
+    ),
+];
+
+/// `(partner, english)` of a question for the people or the phone number of one customer or
+/// supplier, by code or name.
+pub(super) fn contact_question(text: &str) -> Option<(String, bool)> {
+    let asked = ASKING.iter().find_map(|words| text.strip_prefix(words));
+    let asked = asked.unwrap_or(text);
+    let reached = ["wen erreiche ich bei ", "wie erreiche ich "];
+    let (mut name, english) = match reached.iter().find_map(|before| text.strip_prefix(before)) {
+        Some(name) => (name, false),
+        None => CONTACT.iter().find_map(|(what, links, english)| {
+            let rest = what
+                .iter()
+                .find_map(|what| asked.strip_prefix(what)?.strip_prefix(' '))?;
+            let (link, name) = rest.split_once(' ')?;
+            links.contains(&link).then_some((name, *english))
+        })?,
+    };
+    for word in [
+        "der firma ",
+        "dem kunden ",
+        "dem lieferanten ",
+        "kunde ",
+        "kunden ",
+        "lieferant ",
+        "lieferanten ",
+        "firma ",
+        "customer ",
+        "supplier ",
+    ] {
+        name = name.strip_prefix(word).unwrap_or(name);
+    }
+    (!name.is_empty() && name.len() <= 120).then(|| (name.to_owned(), english))
+}
+
+/// The people to talk to, the main one first.
+pub(super) fn contact_answer(table: &Table, english: bool) -> String {
+    let label = |row: &Map<String, Value>| cell(row, "label")?.as_str().map(str::to_owned);
+    let partner = table.rows.iter().find(|row| row["fact"] == "partner");
+    let Some(name) = partner.and_then(label) else {
+        return pick(
+            english,
+            "I do not find exactly one customer or supplier with this name. Ask with the number, \
+             for example K-10007."
+                .into(),
+            "Ich finde nicht genau einen Kunden oder Lieferanten mit diesem Namen. Frag mit der \
+             Nummer, zum Beispiel K-10007."
+                .into(),
+        );
+    };
+    let people = table.rows.iter().filter(|row| row["fact"] == "contact");
+    let people: Vec<String> = people.filter_map(label).collect();
+    if people.is_empty() {
+        return pick(
+            english,
+            format!("{name}: no contact is recorded."),
+            format!("{name}: Es ist kein Ansprechpartner hinterlegt."),
+        );
+    }
+    format!("{name}: {}.", people.join("; "))
 }
 
 fn cell<'a>(row: &'a Map<String, Value>, key: &str) -> Option<&'a Value> {
@@ -594,6 +726,64 @@ mod tests {
             Some(("L-20001".into(), true, true))
         );
         assert_eq!(recognize("was ist mit dem auftrag los"), None);
+    }
+
+    #[test]
+    fn contacts_are_asked_by_code_or_name() {
+        for (question, asked) in [
+            (
+                "ansprechpartner von muster gmbh",
+                Some(("muster gmbh", false)),
+            ),
+            (
+                "wer ist der ansprechpartner bei kunde k-10007",
+                Some(("k-10007", false)),
+            ),
+            (
+                "wie ist die telefonnummer von müller & söhne",
+                Some(("müller & söhne", false)),
+            ),
+            ("wen erreiche ich bei l-20001", Some(("l-20001", false))),
+            (
+                "who is our contact at synthetic works",
+                Some(("synthetic works", true)),
+            ),
+            ("phone number of supplier l-20001", Some(("l-20001", true))),
+            ("lege einen kontakt bei muster an", None),
+            ("kontakte", None),
+        ] {
+            let found = contact_question(question);
+            assert_eq!(
+                found
+                    .as_ref()
+                    .map(|(name, english)| (name.as_str(), *english)),
+                asked,
+                "{question}"
+            );
+        }
+    }
+
+    #[test]
+    fn contacts_are_named_with_role_phone_and_mail() {
+        let said = |contacts: Value| {
+            let mut table = table(&Parts::default());
+            table
+                .rows
+                .extend(super::contacts(&json!({"contacts": contacts})));
+            contact_answer(&table, false)
+        };
+        let people = json!([
+            {"name": "Erika Muster", "role": "Einkauf", "phone": "0711 123", "email": "erika@kunde.example"},
+            {"name": "info@kunde.example", "email": "info@kunde.example"}]);
+        assert_eq!(
+            said(people),
+            "K-10002 Musterhandel: Erika Muster (Einkauf), 0711 123, erika@kunde.example; \
+             info@kunde.example."
+        );
+        assert_eq!(
+            said(json!([])),
+            "K-10002 Musterhandel: Es ist kein Ansprechpartner hinterlegt."
+        );
     }
 
     fn table(parts: &Parts) -> Table {
