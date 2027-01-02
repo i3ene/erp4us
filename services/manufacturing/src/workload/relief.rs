@@ -30,15 +30,15 @@ pub(crate) enum Way {
 #[derive(Debug, Serialize)]
 pub(crate) struct Relief {
     #[serde(with = "uuid::serde::hyphenated")]
-    group_id: Uuid,
-    way: Way,
+    pub(super) group_id: Uuid,
+    pub(super) way: Way,
     /// The name of the shift that is added, where the company has shifts.
     #[serde(skip_serializing_if = "Option::is_none")]
-    shift: Option<String>,
+    pub(super) shift: Option<String>,
     /// So many orders fewer are too late.
     fewer_late: usize,
     /// The other hours of the machine group, as a trial takes them.
-    hours: Vec<Exception>,
+    pub(super) hours: Vec<Exception>,
 }
 
 impl Relief {
@@ -159,15 +159,28 @@ pub(super) fn find(
     else {
         return Vec::new();
     };
-    let calendar = plant.holidays.calendar(today);
     let before = late(now);
-    let places: BTreeSet<Uuid> = waiting().filter_map(|job| job.waits_at).collect();
+    let places = waiting().filter_map(|job| job.waits_at).collect();
+    search(plant, &places, today, until, |plant| {
+        weigh(plant).map_or(0, |load| before.saturating_sub(late(&load)))
+    })
+}
+
+/// More hours at one of the places that gain something, in the same order.
+pub(super) fn search(
+    plant: &Plant,
+    places: &BTreeSet<Uuid>,
+    today: Date,
+    until: Date,
+    gain: impl Fn(&Plant) -> usize,
+) -> Vec<Relief> {
+    let calendar = plant.holidays.calendar(today);
     let fewer = |group: Uuid, hours: &[Exception]| {
         let mut plant = plant.clone();
         if let Some(own) = plant.groups.iter_mut().find(|own| own.id == group) {
             own.exceptions.extend_from_slice(hours);
         }
-        weigh(&plant).map_or(0, |load| before.saturating_sub(late(&load)))
+        gain(&plant)
     };
     // Every place counts, whatever its position in the list.
     let mut found = Vec::new();
