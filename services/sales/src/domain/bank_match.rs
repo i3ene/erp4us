@@ -81,7 +81,8 @@ pub(crate) struct Entry {
     pub doubt: Option<Doubt>,
     /// The invoices the state is about: where the payment is recorded, else those its text names.
     pub invoices: Vec<Item>,
-    /// For several invoices that are open with exactly the amount together: one payment for each.
+    /// For several invoices that are open with exactly the amount together, or with it less their
+    /// discounts for paying early: one payment for each.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub parts: Vec<Part>,
     /// The sales orders its text names, when it names no invoice.
@@ -234,8 +235,9 @@ fn part_id(entry: &Incoming, invoice_number: &str) -> Uuid {
     Uuid::new_v5(&entry.payment.command_id, invoice_number.as_bytes())
 }
 
-/// Splits a payment for several invoices when it is exactly what is open on all of them. Otherwise,
-/// or once a part is recorded, a person says what each of them gets.
+/// Splits a payment for several invoices when it is exactly what is open on all of them, or that
+/// less every discount for paying early that is in time. Otherwise, or once a part is recorded, a
+/// person says what each of them gets.
 fn parts(
     entry: &Incoming,
     invoices: &[&Item],
@@ -244,12 +246,26 @@ fn parts(
     left: &mut HashMap<Uuid, Money>,
 ) -> Vec<Part> {
     let id = |item: &Item| part_id(entry, &item.invoice_number);
-    let open: i128 = invoices
-        .iter()
-        .map(|item| item.remaining.minor_units())
-        .sum();
-    if open != entry.payment.amount.minor_units()
-        || !all_known(entry, by_number)
+    let whole = |item: &Item| Some(item.remaining);
+    let less = |item: &Item| match &item.cash_discount {
+        Some(own) if early(entry, item) => {
+            let left = item.remaining.minor_units() - own.amount.minor_units();
+            Money::from_minor(left, item.remaining.currency()).ok()
+        }
+        _ => Some(item.remaining),
+    };
+    let split = |share: &dyn Fn(&Item) -> Option<Money>| {
+        let shares: Vec<Money> = invoices
+            .iter()
+            .map(|item| share(item))
+            .collect::<Option<_>>()?;
+        let sum: i128 = shares.iter().map(Money::minor_units).sum();
+        (sum == entry.payment.amount.minor_units()).then_some(shares)
+    };
+    let Some(shares) = split(&whole).or_else(|| split(&less)) else {
+        return Vec::new();
+    };
+    if !all_known(entry, by_number)
         || invoices.iter().any(|item| {
             item.status == Status::Cancelled
                 || item.remaining.minor_units() <= 0
@@ -259,9 +275,8 @@ fn parts(
     {
         return Vec::new();
     }
-    invoices
-        .iter()
-        .map(|item| {
+    (invoices.iter().zip(shares))
+        .map(|(item, amount)| {
             if let Ok(nothing) = Money::zero(item.remaining.currency()) {
                 left.insert(item.invoice_id, nothing);
             }
@@ -269,7 +284,8 @@ fn parts(
                 invoice_id: item.invoice_id,
                 payment: RecordPayment {
                     command_id: id(item),
-                    amount: item.remaining,
+                    amount,
+                    cash_discount: amount != item.remaining,
                     ..entry.payment.clone()
                 },
             }
@@ -665,6 +681,36 @@ mod tests {
         known[1] = invoice(2, "Mill", "0.00", &parts[1..]);
         let all = read(&known);
         assert!(all.state == State::Recorded && all.invoices.len() == 2);
+    }
+
+    #[test]
+    fn a_payment_for_several_invoices_may_be_less_their_cash_discounts() {
+        let mut first = invoice(1, "Mill", "200.00", &[]);
+        first.item.cash_discount = serde_json::from_value(serde_json::json!({
+            "percent": "2", "days": 14, "until": "2027-01-11",
+            "amount": {"amount": "4.00", "currency": "EUR"},
+        }))
+        .unwrap();
+        let known = [first, invoice(2, "Mill", "80.50", &[])];
+        let split = |amount: &str, date: &str| -> Vec<(Money, bool)> {
+            let mut entry = paid_in(1, amount, "MILL", &[1, 2]);
+            entry.payment.payment_date = date.to_owned();
+            let entry = matched(vec![entry], &known, &[], today()).remove(0);
+            (entry.parts.iter())
+                .map(|part| (part.payment.amount, part.payment.cash_discount))
+                .collect()
+        };
+        assert_eq!(
+            split("276.50", "2027-01-11"),
+            [(eur("196.00"), true), (eur("80.50"), false)]
+        );
+        // Nobody took it, it came too late, or the amount is another one.
+        assert_eq!(
+            split("280.50", "2027-01-11"),
+            [(eur("200.00"), false), (eur("80.50"), false)]
+        );
+        assert!(split("276.50", "2027-01-12").is_empty());
+        assert!(split("276.49", "2027-01-11").is_empty());
     }
 
     #[test]
