@@ -1575,7 +1575,11 @@ pub(in crate::workspace) async fn answer(
             let Some(table) = run.call(partner::TOOL, json!({"partner": code})).await? else {
                 return Ok(Err(Clarification::Unsupported));
             };
-            (partner::answer(&table, &code, reliability, english), table)
+            let text = partner::answer(&table, &code, reliability, english);
+            // Its rows are made for a language model; a person opens the partner's page.
+            let mut answer = run.finish(text, table);
+            answer.result = None;
+            return Ok(Ok(answer));
         }
         Question::SupplierReliability { best } => {
             let Some(table) = run.call(reliability::TOOL, json!({})).await? else {
@@ -2604,10 +2608,10 @@ struct Run<'a> {
 
 impl Run<'_> {
     fn finish(self, text: String, table: Table) -> Answer {
-        let sources = if table.query.tool == invoices::OVERDUE {
-            tools::open_items(&table)
-        } else {
-            Vec::new()
+        let sources = match table.query.tool.as_str() {
+            invoices::OVERDUE => tools::open_items(&table),
+            partner::TOOL => tools::linked(&table),
+            _ => Vec::new(),
         };
         Answer {
             answer: Some(one_period(text)),
