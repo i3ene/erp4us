@@ -202,19 +202,22 @@ pub(super) fn find(
     });
     found.sort_by_key(|own| (std::cmp::Reverse(own.fewer_late), own.way));
     found.truncate(MOST);
-    // As few weeks as do the same.
+    // As few weeks as do the same. Sometimes they do more, and then that is what is told.
     for own in &mut found {
-        let (mut low, mut high) = (1, own.hours.len());
+        let (mut low, mut high, mut told) = (1, own.hours.len(), own.fewer_late);
         while low < high {
             let half = usize::midpoint(low, high);
-            if fewer(own.group_id, &own.hours[..half]) >= own.fewer_late {
-                high = half;
+            let fewer = fewer(own.group_id, &own.hours[..half]);
+            if fewer >= own.fewer_late {
+                (high, told) = (half, fewer);
             } else {
                 low = half + 1;
             }
         }
         own.hours.truncate(low);
+        own.fewer_late = told;
     }
+    found.sort_by_key(|own| (std::cmp::Reverse(own.fewer_late), own.way));
     found
 }
 

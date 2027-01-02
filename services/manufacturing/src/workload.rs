@@ -2195,6 +2195,36 @@ mod tests {
     }
 
     #[test]
+    fn a_suggestion_tells_what_the_weeks_bring_that_are_kept() {
+        // All weeks together save one order, the first alone saves two.
+        let load = |saved: usize| {
+            let orders: Vec<_> = (1..=3)
+                .map(|id| job(Uuid::from_u128(id), Some("2027-01-29"), json!([])))
+                .collect();
+            let sold = json!({"today": "2027-01-04", "truncated": false, "orders": orders,
+                              "quotations": []});
+            let sold = serde_json::from_value(sold).unwrap();
+            let mut load = weigh(&plant(), sold, HashMap::new(), Facts::default(), 4)?;
+            for (index, job) in load.jobs.iter_mut().enumerate() {
+                job.steps_from = Origin::Person;
+                job.late = index >= saved;
+                job.waits_at = Some(Uuid::from_u128(2));
+            }
+            Some(load)
+        };
+        let found = relief::find(&plant(), &load(0).unwrap(), |own| {
+            load(if own.groups[1].exceptions.len() == 1 {
+                2
+            } else {
+                1
+            })
+        });
+        let found = serde_json::to_value(found).unwrap();
+        assert_eq!(found[0]["fewer_late"], json!(2));
+        assert_eq!(found[0]["hours"].as_array().unwrap().len(), 1);
+    }
+
+    #[test]
     fn a_trial_moves_orders_takes_a_quotation_and_adds_hours() {
         let turning = |id: u128| {
             json!({"id": Uuid::from_u128(100 + id), "title": "Turning",
