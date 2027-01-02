@@ -1188,3 +1188,33 @@ async fn an_export_names_its_scope_and_size_and_only_the_count_is_read() {
     let more = &source.requests()[reads..];
     assert!(!more.iter().any(|read| read.path.contains("/export")));
 }
+
+#[tokio::test]
+async fn a_list_too_long_for_its_owner_is_said_in_plain_words() {
+    let source = serve(|request| {
+        let status = if request.path.starts_with("/v1/articles:catalog/export?") {
+            422
+        } else {
+            404
+        };
+        Reply::json(status, &json!({}))
+    })
+    .await;
+    let gateway =
+        Gateway::start_with_config(&["master-data.article.read"], config(&source), None).await;
+    for (question, says) in [
+        (
+            "Wie viele Artikel haben wir?",
+            "Artikel: Das sind mehr als 10.000 Zeilen",
+        ),
+        (
+            "Which articles are blocked?",
+            "Articles: more than 10,000 rows",
+        ),
+    ] {
+        let answer = ask(&gateway, question, None).await;
+        let text = answer["answer"].as_str().unwrap_or_default();
+        assert!(text.starts_with(says), "{answer}");
+        assert!(answer["result"].is_null(), "{answer}");
+    }
+}
