@@ -215,8 +215,8 @@ impl Entry {
                  only with the rate a result gives; the tools for orders and invoices already say it."
             }
             Self::Days => {
-                "The days between two dates, or the date some days after (or before, with a \
-                 minus) a date, with weekdays."
+                "The days between two dates, or the date some days after (or before, \
+                 if negative) a date, with weekdays."
             }
             Self::Prepare(command) => command.offer().1,
         }
@@ -261,7 +261,7 @@ impl Entry {
     fn offer(&self, brief: bool) -> ToolOffer {
         let mut description = self.purpose();
         if brief {
-            for end in [". ", ": ", "; "] {
+            for end in [". ", ": ", "; ", ", with "] {
                 description = description.split(end).next().unwrap_or(description);
             }
         }

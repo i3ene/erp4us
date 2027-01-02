@@ -24,7 +24,7 @@ use serde_json::{Map, Value, json};
 /// One command a program may prepare for this person.
 pub(in crate::workspace) struct Proposable(Kind);
 
-const KINDS: [Kind; 28] = [
+const KINDS: [Kind; 29] = [
     Kind::SalesQuotation,
     Kind::SalesOrderFromQuotation,
     Kind::PurchaseOrderDrafts,
@@ -32,6 +32,7 @@ const KINDS: [Kind; 28] = [
     Kind::GoodsReceipt,
     Kind::Shipment,
     Kind::QuotationMail,
+    Kind::SalesOrderMail,
     Kind::InvoiceMail,
     Kind::PurchaseOrderMail,
     Kind::ServiceCase,
@@ -268,6 +269,12 @@ impl Proposable {
                 "Send an issued quotation with its PDF to the customer's contact address.",
                 json!({"quotation_number": text("The number as the person or a result gives it", 24)}),
                 &["quotation_number"],
+            ),
+            Kind::SalesOrderMail => (
+                "propose_order_mail",
+                "Send the confirmation of a sales order with its PDF to the customer.",
+                json!({"order_number": text("The number as the person or a result gives it", 24)}),
+                &["order_number"],
             ),
             Kind::InvoiceMail => (
                 "propose_invoice_mail",

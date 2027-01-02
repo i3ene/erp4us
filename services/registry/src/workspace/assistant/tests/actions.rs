@@ -226,8 +226,14 @@ fn read(seen: &super::support::Seen) -> (u16, Value) {
         "/v1/sales/order-directory/combined?order_number=SO-00000042" => (
             200,
             json!({"items": [{"kind": "legacy", "order_number": "SO-00000042", "order": {
-                "id": ORDER_ID, "status": "confirmed", "revision": 2, "lines": []}}],
-                "next_after": null}),
+                "id": ORDER_ID, "status": "confirmed", "revision": 2, "lines": [],
+                "customer": {"id": CUSTOMER_ID}}}], "next_after": null}),
+        ),
+        "/v1/sales/order-directory/combined?order_number=SO-00000044" => (
+            200,
+            json!({"items": [{"kind": "legacy", "order_number": "SO-00000044", "order": {
+                "id": ORDER_ID, "status": "cancelled", "revision": 2, "lines": [],
+                "customer": {"id": CUSTOMER_ID}}}], "next_after": null}),
         ),
         "/v1/sales/order-directory/combined?order_number=SO-00000043" => (
             200,
@@ -1659,6 +1665,35 @@ async fn invoice_mail_requires_confirmation_for_the_resolved_customer() {
     let (_, body) = gateway.ask("Rechnung 14 an den Kunden senden").await;
     assert!(body["proposal"].is_null(), "{body}");
     assert_eq!(body["answer"], "Rechnung INV-00000014 ist storniert.");
+}
+
+#[tokio::test]
+async fn an_order_confirmation_is_mailed_to_the_customer() {
+    let owner = owners(Arc::default()).await;
+    let gateway = Gateway::start_with_config(&WRITERS, config(&owner, None), None).await;
+    let (_, body) = gateway
+        .ask("Sende die Auftragsbestätigung zu SO-42 an den Kunden")
+        .await;
+    assert_eq!(
+        body["answer"],
+        "Auftragsbestätigung SO-00000042 als PDF an Synthetic Works (CUST-SYN) senden: \
+         einkauf@works.example. Betreff: Auftragsbestätigung SO-00000042."
+    );
+    let proposal = &body["proposal"];
+    assert_eq!(proposal["command"], "sales_order_mail", "{body}");
+    assert_eq!(proposal["request"]["path"], "/v1/documents/mail/outbound");
+    let request = &proposal["request"]["body"];
+    let order = json!({"kind": "sales-order", "id": ORDER_ID});
+    assert_eq!(request["to"], json!(["einkauf@works.example"]));
+    assert_eq!(request["attachments"], json!([order]));
+    assert_eq!(request["about"], order);
+
+    let (_, body) = gateway
+        .ask("Send order confirmation SO-00000044 to the customer")
+        .await;
+    assert!(body["proposal"].is_null(), "{body}");
+    assert_eq!(body["answer"], "Order SO-00000044 is cancelled.");
+    assert!(writes(&owner).is_empty());
 }
 
 #[tokio::test]
