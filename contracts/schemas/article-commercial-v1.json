@@ -22,6 +22,23 @@
         "supplier_article_number": { "description": "The supplier's own number for this article, copied onto purchase lines. Plain text; the same number at two suppliers does not collide.", "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^\\S(.*\\S)?$" }
       }
     },
+    "further_suppliers": {
+      "description": "Who else sells the article, each on its own terms. Never the preferred supplier, nor one twice. Absent means none. purchase_price and purchase_price_breaks only for callers with master-data.purchase-price.read.",
+      "type": "array",
+      "maxItems": 10,
+      "items": {
+        "type": "object",
+        "required": ["partner_id", "lead_time_days"],
+        "additionalProperties": false,
+        "properties": {
+          "partner_id": { "$ref": "#/properties/preferred_supplier/properties/partner_id" },
+          "lead_time_days": { "$ref": "#/properties/preferred_supplier/properties/lead_time_days" },
+          "supplier_article_number": { "$ref": "#/properties/preferred_supplier/properties/supplier_article_number" },
+          "purchase_price": { "$ref": "#/$defs/Price" },
+          "purchase_price_breaks": { "$ref": "#/$defs/PriceBreaks" }
+        }
+      }
+    },
     "minimum_stock": { "$ref": "#/$defs/MinimumStock" },
     "serial_numbered": { "description": "Each unit ships with its own serial number. Never for a service. Absent means false.", "type": "boolean" },
     "lot_tracked": { "description": "It arrives in lots: the lot is asked for at receipt and assembly. Never for a service. Absent means false.", "type": "boolean" },

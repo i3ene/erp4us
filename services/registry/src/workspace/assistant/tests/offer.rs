@@ -25,9 +25,8 @@ const OFFER: &str = "Beispielantriebe GmbH\nAngebot 4711\n\
 
 fn owners(known: bool) -> impl Fn(&Seen) -> Reply + Send + Sync + 'static {
     move |seen| {
-        let supplier_number = format!(
-            "/v1/articles?preferred_supplier={SUPPLIER_ID}&supplier_article_number=HK%2F20&limit=2"
-        );
+        let supplier_number =
+            format!("/v1/articles?supplier={SUPPLIER_ID}&supplier_article_number=HK%2F20&limit=2");
         let (status, answer) = match (seen.method.as_str(), seen.path.as_str()) {
             ("GET", path) if path == format!("/v1/documents/{DOCUMENT_ID}/text") => (
                 200,

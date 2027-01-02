@@ -230,6 +230,11 @@ impl Patch {
             purchase_price_breaks: kept(&purchase_price, |stored| &stored.purchase_price_breaks),
             sales_price,
             purchase_price,
+            // Not imported; a row that names another preferred supplier takes it off this list.
+            further_suppliers: stored
+                .map(|stored| stored.others(preferred_supplier.as_ref()))
+                .filter(|_| kind != Kind::Service)
+                .unwrap_or_default(),
             preferred_supplier,
             minimum_stock: self
                 .minimum_stock

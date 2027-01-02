@@ -64,7 +64,7 @@ def check(profile, summary):
                        ("articles_by_unit", 5), ("lifecycle_changes", 2), ("bom_revisions", 22),
                        ("bom_references", 2), ("bom_imports", 1),
                        ("versions_spare_parts_only", 1), ("quotations_to_convert", 1), ("calculations", 11), ("quotation_versions_open", 1),
-                       ("articles_in_cartons", 1), ("flat_rate_services", 1), ("sales_texts", 2),
+                       ("articles_in_cartons", 1), ("articles_with_further_suppliers", 1), ("flat_rate_services", 1), ("sales_texts", 2),
                        ("quotations_with_free_lines", 2), ("orders_without_quotation", 1), ("look_alikes", 2),
                        ("kanban_points", 4), ("machines_only_drafted", 1), ("product_files_in_assembly", 3),
                        ("goods_receipts_partial", 2), ("measured_parts_in_stock", 2),

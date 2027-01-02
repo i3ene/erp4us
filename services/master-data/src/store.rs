@@ -43,6 +43,8 @@ pub(crate) struct ArticleFilter<'a> {
     pub(crate) with_minimum_stock: bool,
     pub(crate) with_preferred_supplier: Option<bool>,
     pub(crate) preferred_supplier: Option<Uuid>,
+    /// Preferred or further.
+    pub(crate) supplier: Option<Uuid>,
     pub(crate) supplier_article_number: Option<&'a str>,
 }
 
@@ -104,28 +106,56 @@ impl Store {
             .find(doc! { "$or": [
                 { SEARCH_KEYS: { "$not": { "$regex": "^s:" } } },
                 { SEARCH_KEYS: { "$regex": article_search::UMLAUT_KEYS } },
+                // The suppliers' numbers are searched too, since they can be several.
+                { "commercial.preferred_supplier.supplier_article_number": { "$exists": true } },
             ] })
-            .projection(doc! { "sku": 1, "name": 1, ATTRIBUTE_TEXT: 1, SEARCH_KEYS: 1 })
+            .projection(Self::key_projection())
             .await?;
         while cursor.advance().await? {
-            let row = cursor.deserialize_current()?;
-            let (Some(id), Ok(sku), Ok(name)) =
-                (row.get("_id"), row.get_str("sku"), row.get_str("name"))
-            else {
-                continue;
-            };
-            let keys = article_search::index_keys_with(sku, name, &attribute_texts(&row));
-            let saved = row.get_array(SEARCH_KEYS).into_iter().flatten();
-            if !saved.filter_map(Bson::as_str).eq(&keys) {
-                articles
-                    .update_one(
-                        doc! { "_id": id, "name": name },
-                        doc! { "$set": { SEARCH_KEYS: keys } },
-                    )
-                    .await?;
-            }
+            Self::write_keys(&articles, &cursor.deserialize_current()?).await?;
         }
         Ok(())
+    }
+
+    /// What the search keys of an Article are made of, and the keys it has.
+    fn key_projection() -> Document {
+        let mut fields = doc! { "sku": 1, "name": 1, SEARCH_KEYS: 1 };
+        fields.extend(searched_projection());
+        fields
+    }
+
+    /// Writes the search keys of a row anew where they differ. What they were made of may
+    /// change meanwhile; only the row they belong to is written.
+    async fn write_keys(articles: &Collection<Document>, row: &Document) -> Result<(), Error> {
+        let (Some(id), Ok(sku), Ok(name)) =
+            (row.get("_id"), row.get_str("sku"), row.get_str("name"))
+        else {
+            return Ok(());
+        };
+        let keys = article_search::index_keys_with(sku, name, &searched_texts(row));
+        let saved = row.get_array(SEARCH_KEYS).into_iter().flatten();
+        if !saved.filter_map(Bson::as_str).eq(&keys) {
+            articles
+                .update_one(
+                    doc! { "_id": id, "name": name },
+                    doc! { "$set": { SEARCH_KEYS: keys } },
+                )
+                .await?;
+        }
+        Ok(())
+    }
+
+    /// Brings the search keys of one Article in step with what it says now.
+    pub(crate) async fn index_article(&self, scope: Scope, id: Uuid) -> mongodb::error::Result<()> {
+        let articles = self.articles.clone_with_type::<Document>();
+        match articles
+            .find_one(Self::scoped_id(scope, id))
+            .projection(Self::key_projection())
+            .await?
+        {
+            Some(row) => Self::write_keys(&articles, &row).await,
+            None => Ok(()),
+        }
     }
 
     pub(crate) async fn open(database: Database) -> mongodb::error::Result<Self> {
@@ -549,16 +579,35 @@ impl Store {
                 doc! { "$exists": supplied },
             );
         }
+        let sold_by = |supplier: Uuid| {
+            let mut sold = doc! { "partner_id": supplier.to_string() };
+            if let Some(number) = filter.supplier_article_number {
+                sold.insert("supplier_article_number", number);
+            }
+            sold
+        };
         if let Some(supplier) = filter.preferred_supplier {
-            selector.insert(
-                "commercial.preferred_supplier.partner_id",
-                supplier.to_string(),
-            );
+            for (field, value) in sold_by(supplier) {
+                selector.insert(format!("commercial.preferred_supplier.{field}"), value);
+            }
         }
-        if let Some(number) = filter.supplier_article_number {
+        if let Some(supplier) = filter.supplier {
+            let sold = sold_by(supplier);
+            let preferred: Document = sold
+                .iter()
+                .map(|(field, value)| {
+                    (
+                        format!("commercial.preferred_supplier.{field}"),
+                        value.clone(),
+                    )
+                })
+                .collect();
             selector.insert(
-                "commercial.preferred_supplier.supplier_article_number",
-                number,
+                "$and",
+                vec![doc! { "$or": [
+                    preferred,
+                    { "commercial.further_suppliers": { "$elemMatch": sold } },
+                ] }],
             );
         }
         let mut sku_range = Document::new();
@@ -644,7 +693,7 @@ impl Store {
             let mut filter = Self::scope_selector(scope);
             filter.insert(SEARCH_KEYS, doc! { "$in": lane });
             let mut projection = Self::article_summary_projection();
-            projection.insert(ATTRIBUTE_TEXT, 1);
+            projection.extend(searched_projection());
             let mut cursor = self
                 .articles
                 .clone_with_type::<Document>()
@@ -667,7 +716,7 @@ impl Store {
                 let row = cursor.deserialize_current()?;
                 let article: ArticleSummary = mongodb::bson::from_document(row.clone())
                     .map_err(|error| Error::custom(error.to_string()))?;
-                texts.insert(article.sku.clone(), attribute_texts(&row));
+                texts.insert(article.sku.clone(), searched_texts(&row));
                 candidates.entry(article.sku.clone()).or_insert(article);
             }
         }
@@ -754,9 +803,9 @@ impl Store {
             .articles
             .clone_with_type::<Document>()
             .find_one(filter.clone())
-            .projection(doc! { ATTRIBUTE_TEXT: 1 })
+            .projection(searched_projection())
             .await?
-            .map(|row| attribute_texts(&row))
+            .map(|row| searched_texts(&row))
             .unwrap_or_default();
         let keys = article_search::index_keys_with(&current.sku, name, &texts);
         self.articles
@@ -775,27 +824,13 @@ impl Store {
         id: Uuid,
         texts: Vec<String>,
     ) -> mongodb::error::Result<()> {
-        let filter = Self::scoped_id(scope, id);
-        let Some(current) = self
-            .articles
-            .clone_with_type::<ArticleSummary>()
-            .find_one(filter.clone())
-            .projection(Self::article_summary_projection())
-            .await?
-        else {
-            return Ok(());
-        };
-        let keys = article_search::index_keys_with(&current.sku, &current.name, &texts);
-        // The name may change meanwhile; only the row with the name the keys were built from.
-        let mut guarded = filter;
-        guarded.insert("name", &current.name);
         self.articles
             .update_one(
-                guarded,
-                doc! { "$set": { ATTRIBUTE_TEXT: texts, SEARCH_KEYS: keys } },
+                Self::scoped_id(scope, id),
+                doc! { "$set": { ATTRIBUTE_TEXT: texts } },
             )
             .await?;
-        Ok(())
+        self.index_article(scope, id).await
     }
 
     pub(crate) async fn article_exists(
@@ -836,6 +871,34 @@ impl Store {
 }
 
 /// The stored text attribute values of an Article row; none when absent.
+/// The fields [`searched_texts`] reads.
+pub(crate) fn searched_projection() -> Document {
+    doc! { ATTRIBUTE_TEXT: 1, "commercial.preferred_supplier": 1, "commercial.further_suppliers": 1 }
+}
+
+/// What finds an Article beside its own number and name: its text attribute values and the
+/// numbers its suppliers give it.
+pub(crate) fn searched_texts(row: &Document) -> Vec<String> {
+    let mut texts = attribute_texts(row);
+    texts.extend(supplier_numbers(row));
+    texts
+}
+
+/// The numbers the Article's suppliers give it, the preferred supplier's first.
+pub(crate) fn supplier_numbers(row: &Document) -> Vec<String> {
+    let Ok(commercial) = row.get_document("commercial") else {
+        return Vec::new();
+    };
+    let further = commercial.get_array("further_suppliers").into_iter();
+    commercial
+        .get_document("preferred_supplier")
+        .into_iter()
+        .chain(further.flatten().filter_map(Bson::as_document))
+        .filter_map(|supplier| supplier.get_str("supplier_article_number").ok())
+        .map(str::to_owned)
+        .collect()
+}
+
 pub(crate) fn attribute_texts(row: &Document) -> Vec<String> {
     row.get_array(ATTRIBUTE_TEXT)
         .map(|values| {

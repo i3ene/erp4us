@@ -2,8 +2,8 @@
 //! and has reserved) and Master Data (article prices and preferred suppliers). Every call
 //! forwards the caller's bearer and verified scope; nothing is read from another database.
 use super::{
-    Amount, ArticleFacts, ArticleVersion, Coverage, Part, PreferredSupplier, PriceBreak,
-    PurchaseUnit, Unit, material_cost::UsedMaterial,
+    Amount, ArticleFacts, ArticleVersion, Coverage, FurtherSupplier, Part, PreferredSupplier,
+    PriceBreak, PurchaseUnit, Unit, material_cost::UsedMaterial,
 };
 use crate::{Scope, master_data, owner_http, partners::Supplier, wire::canonical_id};
 use axum::http::{HeaderValue, StatusCode};
@@ -498,7 +498,35 @@ struct Commercial {
     #[serde(default)]
     preferred_supplier: Option<PreferredSupplier>,
     #[serde(default)]
+    further_suppliers: Vec<FurtherSupplier>,
+    #[serde(default)]
     minimum_stock: Option<Quantity>,
+}
+
+/// Breaks Procurement cannot use (another currency or unit, negative, not ascending) end the
+/// list; the price before them applies.
+fn usable_breaks(single: Option<&UnitPrice>, breaks: &[PriceBreak]) -> Vec<PriceBreak> {
+    let Some(single) = single else {
+        return Vec::new();
+    };
+    let mut previous: Option<Quantity> = None;
+    breaks
+        .iter()
+        .take_while(|step| {
+            let usable = !step.price.amount.is_negative()
+                && step.price.currency == single.currency
+                && step.price.per.unit == single.per.unit
+                && step.from.unit == single.per.unit
+                && previous
+                    .as_ref()
+                    .is_none_or(|before| step.from.value.cmp(&before.value).is_gt());
+            if usable {
+                previous = Some(step.from.clone());
+            }
+            usable
+        })
+        .cloned()
+        .collect()
 }
 
 fn decode_article(body: &[u8], scope: Scope, sku: &str) -> Result<ArticleFacts, StatusCode> {
@@ -523,30 +551,21 @@ fn decode_article(body: &[u8], scope: Scope, sku: &str) -> Result<ArticleFacts, 
         .as_ref()
         .and_then(|facts| facts.purchase_price.clone())
         .filter(|price| !price.amount.is_negative());
-    // Breaks Procurement cannot use (another currency or unit, negative, not ascending) end
-    // the list; the price before them applies.
-    let mut previous: Option<Quantity> = None;
-    let purchase_price_breaks = match (&purchase_price, &commercial) {
-        (Some(single), Some(facts)) => facts
-            .purchase_price_breaks
-            .iter()
-            .take_while(|step| {
-                let usable = !step.price.amount.is_negative()
-                    && step.price.currency == single.currency
-                    && step.price.per.unit == single.per.unit
-                    && step.from.unit == single.per.unit
-                    && previous
-                        .as_ref()
-                        .is_none_or(|before| step.from.value.cmp(&before.value).is_gt());
-                if usable {
-                    previous = Some(step.from.clone());
-                }
-                usable
-            })
-            .cloned()
-            .collect(),
-        _ => Vec::new(),
-    };
+    let purchase_price_breaks = commercial.as_ref().map_or_else(Vec::new, |facts| {
+        usable_breaks(purchase_price.as_ref(), &facts.purchase_price_breaks)
+    });
+    let mut further_suppliers = commercial
+        .as_ref()
+        .map_or_else(Vec::new, |facts| facts.further_suppliers.clone());
+    for supplier in &mut further_suppliers {
+        supplier
+            .purchase_price
+            .take_if(|price| price.amount.is_negative());
+        supplier.purchase_price_breaks = usable_breaks(
+            supplier.purchase_price.as_ref(),
+            &supplier.purchase_price_breaks,
+        );
+    }
     Ok(ArticleFacts {
         article_id: article.id,
         discontinued: match article
@@ -572,6 +591,7 @@ fn decode_article(body: &[u8], scope: Scope, sku: &str) -> Result<ArticleFacts, 
         preferred_supplier: commercial
             .as_ref()
             .and_then(|facts| facts.preferred_supplier.clone()),
+        further_suppliers,
         // Master Data keeps it in the unit the article is counted in.
         minimum_stock: commercial
             .and_then(|facts| facts.minimum_stock)

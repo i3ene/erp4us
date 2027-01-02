@@ -4,6 +4,7 @@ use crate::{
     http::{problem, unavailable},
     store::{
         ARTICLE_SKU_INDEX, ATTRIBUTE_TEXT, SEARCH_INDEX, SEARCH_KEYS, SEARCH_NAME_INDEX, Store,
+        searched_projection, searched_texts,
     },
 };
 use axum::{
@@ -197,8 +198,9 @@ pub(crate) struct Hit {
     pub(crate) assignment: Option<crate::classification::AssignedRevision>,
     #[serde(default)]
     pub(crate) management: Option<crate::article_management::Management>,
+    /// What [`searched_texts`] reads.
     #[serde(default)]
-    pub(crate) texts: Vec<String>,
+    searched: Document,
 }
 
 /// Ranks a position found through a text attribute value with the Article's stored values.
@@ -217,9 +219,9 @@ async fn rank_position(
         .articles()
         .clone_with_type::<Document>()
         .find_one(selector)
-        .projection(doc! { ATTRIBUTE_TEXT: 1 })
+        .projection(searched_projection())
         .await?
-        .map(|row| crate::store::attribute_texts(&row))
+        .map(|row| searched_texts(&row))
         .unwrap_or_default();
     let Some(rank) = search
         .query
@@ -272,7 +274,13 @@ pub(crate) async fn read_page(
             "article": { "_id": "$_id", "sku": "$sku", "name": "$name", "revision": "$revision", "kind": "$commercial.kind" },
             "assignment": 1,
             "management": "$management",
-            "texts": { "$ifNull": [format!("${ATTRIBUTE_TEXT}"), []] },
+            "searched": {
+                ATTRIBUTE_TEXT: format!("${ATTRIBUTE_TEXT}"),
+                "commercial": {
+                    "preferred_supplier": "$commercial.preferred_supplier",
+                    "further_suppliers": "$commercial.further_suppliers",
+                },
+            },
         }});
         let mut cursor = store
             .articles()
@@ -287,11 +295,11 @@ pub(crate) async fn read_page(
             .await?;
         while cursor.advance(&mut session).await? {
             let hit = cursor.deserialize_current()?;
-            let Some(actual) =
-                search
-                    .query
-                    .rank_with(&hit.article.sku, &hit.article.name, &hit.texts)
-            else {
+            let Some(actual) = search.query.rank_with(
+                &hit.article.sku,
+                &hit.article.name,
+                &searched_texts(&hit.searched),
+            ) else {
                 continue;
             };
             if rank.is_some_and(|rank| rank != actual) {

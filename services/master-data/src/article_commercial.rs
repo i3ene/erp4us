@@ -11,6 +11,11 @@
 //! price's currency and unit. The sales price has one list; the purchase price, which is the
 //! preferred supplier's, has its own.
 //!
+//! The same part is often sold by several suppliers, each under its own number. The Article
+//! stays one: further suppliers stand beside the preferred one with number, price and lead
+//! time. Proposals use the preferred supplier only; a person who orders from another one gets
+//! what is recorded there.
+//!
 //! The facts live inside the Article document, so one revision-checked write changes
 //! them together with the Article revision. Articles without them read as before.
 use crate::{
@@ -27,7 +32,7 @@ use axum::{
     http::StatusCode,
     middleware,
     response::{IntoResponse, Response},
-    routing::post,
+    routing::{post, put},
 };
 use mongodb::bson::{doc, to_bson};
 use nabs_identity::Auth;
@@ -44,18 +49,30 @@ const MAX_LEAD_TIME_DAYS: u16 = 365;
 const MAX_SUPPLIER_ARTICLE_NUMBER: usize = 64;
 /// At most this many quantity breaks per price.
 pub(crate) const MAX_PRICE_BREAKS: usize = 10;
+/// At most this many suppliers beside the preferred one.
+pub(crate) const MAX_FURTHER_SUPPLIERS: usize = 10;
 
 pub(crate) fn routes(auth: &Auth) -> Router<Store> {
-    Router::new().route(
-        "/v1/articles/{id}/set-commercial",
-        // Quantity breaks make the body larger than the other Master Data commands.
-        post(set)
-            .layer(axum::extract::DefaultBodyLimit::max(8192))
-            .layer(middleware::from_fn_with_state(
-                (auth.clone(), WRITE),
-                authorize,
-            )),
-    )
+    // Quantity breaks make the bodies larger than the other Master Data commands.
+    let writes = |limit| {
+        (
+            axum::extract::DefaultBodyLimit::max(limit),
+            middleware::from_fn_with_state((auth.clone(), WRITE), authorize),
+        )
+    };
+    Router::new()
+        .route(
+            "/v1/articles/{id}/set-commercial",
+            post(set).layer(writes(8192)),
+        )
+        .route(
+            "/v1/articles/{id}/further-suppliers",
+            put(set_further_suppliers).layer(writes(32_768)),
+        )
+        .route(
+            "/v1/articles/{id}/prefer-supplier",
+            post(prefer_supplier).layer(writes(1024)),
+        )
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -109,6 +126,52 @@ pub(crate) struct PriceBreak {
     pub(crate) price: UnitPrice,
 }
 
+/// Who else sells the article, and on which terms.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct FurtherSupplier {
+    #[serde(with = "uuid::serde::hyphenated")]
+    pub(crate) partner_id: Uuid,
+    pub(crate) lead_time_days: u16,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) supplier_article_number: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) purchase_price: Option<UnitPrice>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) purchase_price_breaks: Vec<PriceBreak>,
+}
+
+impl FurtherSupplier {
+    fn validate(&self) -> Result<(), &'static str> {
+        validate_terms(
+            self.partner_id,
+            self.lead_time_days,
+            self.supplier_article_number.as_deref(),
+        )?;
+        validate_price(self.purchase_price.as_ref())?;
+        validate_breaks(self.purchase_price.as_ref(), &self.purchase_price_breaks)
+    }
+
+    fn names_price(&self) -> bool {
+        self.purchase_price.is_some() || !self.purchase_price_breaks.is_empty()
+    }
+}
+
+fn validate_terms(partner: Uuid, days: u16, number: Option<&str>) -> Result<(), &'static str> {
+    if partner.is_nil() {
+        return Err("Invalid supplier");
+    }
+    if days > MAX_LEAD_TIME_DAYS {
+        return Err("Lead time must be between 0 and 365 days");
+    }
+    if number.is_some_and(|number| !valid_supplier_article_number(number)) {
+        return Err(
+            "Supplier article number must be 1 to 64 characters without surrounding spaces",
+        );
+    }
+    Ok(())
+}
+
 /// The facts a person sets. Prices use the shared exact value types.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct Facts {
@@ -125,6 +188,9 @@ pub(crate) struct Facts {
     pub(crate) purchase_price_breaks: Vec<PriceBreak>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) preferred_supplier: Option<PreferredSupplier>,
+    /// Never names the preferred supplier, nor one twice.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) further_suppliers: Vec<FurtherSupplier>,
     /// Keep at least this much in stock; below it the article is proposed for reordering.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) minimum_stock: Option<Quantity>,
@@ -258,6 +324,9 @@ impl Facts {
             if self.preferred_supplier.is_some() {
                 return Err("A service is not bought: it has no preferred supplier");
             }
+            if !self.further_suppliers.is_empty() {
+                return Err("A service is not bought: it has no suppliers");
+            }
             if self.minimum_stock.is_some() {
                 return Err("A service is not stocked: it has no minimum stock");
             }
@@ -304,23 +373,114 @@ impl Facts {
             );
         }
         if let Some(supplier) = &self.preferred_supplier {
-            if supplier.partner_id.is_nil() {
-                return Err("Invalid preferred supplier");
+            validate_terms(
+                supplier.partner_id,
+                supplier.lead_time_days,
+                supplier.supplier_article_number.as_deref(),
+            )?;
+        }
+        if self.further_suppliers.len() > MAX_FURTHER_SUPPLIERS {
+            return Err("At most 10 further suppliers per article");
+        }
+        let mut named: Vec<Uuid> = self
+            .preferred_supplier
+            .iter()
+            .map(|supplier| supplier.partner_id)
+            .collect();
+        for supplier in &self.further_suppliers {
+            supplier.validate()?;
+            if named.contains(&supplier.partner_id) {
+                return Err("Each supplier stands once at an article");
             }
-            if supplier.lead_time_days > MAX_LEAD_TIME_DAYS {
-                return Err("Lead time must be between 0 and 365 days");
-            }
-            if supplier
-                .supplier_article_number
-                .as_deref()
-                .is_some_and(|number| !valid_supplier_article_number(number))
-            {
-                return Err(
-                    "Supplier article number must be 1 to 64 characters without surrounding spaces",
-                );
-            }
+            named.push(supplier.partner_id);
         }
         Ok(())
+    }
+
+    /// The further suppliers that stay beside this preferred one.
+    pub(crate) fn others(&self, preferred: Option<&PreferredSupplier>) -> Vec<FurtherSupplier> {
+        let mut others = self.further_suppliers.clone();
+        others.retain(|other| preferred.is_none_or(|own| own.partner_id != other.partner_id));
+        others
+    }
+
+    /// Makes a further supplier the preferred one. The one before stays as a further supplier
+    /// with its number, price and breaks, so nothing is lost and it can be turned back.
+    fn prefer(&mut self, partner: Uuid) -> Result<(), &'static str> {
+        let position = self
+            .further_suppliers
+            .iter()
+            .position(|supplier| supplier.partner_id == partner)
+            .ok_or("This supplier is not recorded at the article")?;
+        if self.purchase_price.is_some()
+            && self.further_suppliers[position].purchase_price.is_none()
+        {
+            return Err("Enter this supplier's price first: it becomes the purchase price");
+        }
+        let chosen = self.further_suppliers.remove(position);
+        let price = std::mem::replace(&mut self.purchase_price, chosen.purchase_price);
+        let breaks = std::mem::replace(
+            &mut self.purchase_price_breaks,
+            chosen.purchase_price_breaks,
+        );
+        let before = self.preferred_supplier.replace(PreferredSupplier {
+            partner_id: chosen.partner_id,
+            lead_time_days: chosen.lead_time_days,
+            supplier_article_number: chosen.supplier_article_number,
+        });
+        if let Some(before) = before {
+            let before = FurtherSupplier {
+                partner_id: before.partner_id,
+                lead_time_days: before.lead_time_days,
+                supplier_article_number: before.supplier_article_number,
+                purchase_price: price,
+                purchase_price_breaks: breaks,
+            };
+            self.further_suppliers.insert(position, before);
+        }
+        Ok(())
+    }
+
+    /// Takes over who sells a duplicate of this article, as further suppliers. A price for
+    /// another unit than this article is bought in stays behind.
+    pub(crate) fn take_suppliers_of(&mut self, duplicate: &Self) -> usize {
+        if self.kind == Kind::Service {
+            return 0;
+        }
+        let preferred = duplicate
+            .preferred_supplier
+            .iter()
+            .map(|own| FurtherSupplier {
+                partner_id: own.partner_id,
+                lead_time_days: own.lead_time_days,
+                supplier_article_number: own.supplier_article_number.clone(),
+                purchase_price: duplicate.purchase_price.clone(),
+                purchase_price_breaks: duplicate.purchase_price_breaks.clone(),
+            });
+        let unit = self
+            .purchase_price
+            .as_ref()
+            .map(|price| price.per.unit.clone());
+        let before = self.further_suppliers.len();
+        for mut supplier in preferred.chain(duplicate.further_suppliers.iter().cloned()) {
+            let known = self
+                .preferred_supplier
+                .iter()
+                .map(|own| own.partner_id)
+                .chain(self.further_suppliers.iter().map(|own| own.partner_id))
+                .any(|own| own == supplier.partner_id);
+            if known || self.further_suppliers.len() == MAX_FURTHER_SUPPLIERS {
+                continue;
+            }
+            if let (Some(unit), Some(price)) = (&unit, &supplier.purchase_price)
+                && price.per.unit != *unit
+            {
+                supplier.purchase_price = None;
+                supplier.purchase_price_breaks.clear();
+            }
+            self.further_suppliers.push(supplier);
+        }
+        self.further_suppliers.len() - before
     }
 }
 
@@ -403,24 +563,10 @@ async fn set(
             "Invalid expected revision",
         );
     }
-    let stored = if hidden
-        || command.minimum_stock.is_none()
-        || command.serial_numbered.is_none()
-        || command.lot_tracked.is_none()
-        || command.vat_percent.is_none()
-        || command.tariff_number.is_none()
-        || command.origin_country.is_none()
-        || command.net_weight_kg.is_none()
-        || command.sales_price_breaks.is_none()
-        || command.purchase_price_breaks.is_none()
-    {
-        match store.get(scope, id).await {
-            Ok(Some(article)) => article.commercial.map(|commercial| commercial.facts),
-            Ok(None) => return problem(StatusCode::NOT_FOUND, "Article not found"),
-            Err(error) => return unavailable("set_article_commercial", error),
-        }
-    } else {
-        None
+    let stored = match store.get(scope, id).await {
+        Ok(Some(article)) => article.commercial.map(|commercial| commercial.facts),
+        Ok(None) => return problem(StatusCode::NOT_FOUND, "Article not found"),
+        Err(error) => return unavailable("set_article_commercial", error),
     };
     // Whoever may not see the purchase price cannot clear it either: it stays with its breaks.
     if hidden {
@@ -463,6 +609,11 @@ async fn set(
         ),
         sales_price: command.sales_price,
         purchase_price: command.purchase_price,
+        // Kept here; they are changed on their own.
+        further_suppliers: shipped
+            .and(stored.as_ref())
+            .map(|stored| stored.others(command.preferred_supplier.as_ref()))
+            .unwrap_or_default(),
         preferred_supplier: command.preferred_supplier,
         minimum_stock: command.minimum_stock.unwrap_or_else(|| {
             stored
@@ -524,6 +675,17 @@ async fn set(
             Err(error) => return unavailable("set_article_commercial_units", error),
         }
     }
+    save(&store, scope, id, command.expected_revision, facts, sees).await
+}
+
+async fn save(
+    store: &Store,
+    scope: Scope,
+    id: Uuid,
+    expected_revision: u32,
+    facts: Facts,
+    sees: SeesPurchasePrices,
+) -> Response {
     let commercial = Commercial {
         facts,
         updated_at: crate::article_management::now(),
@@ -531,14 +693,7 @@ async fn set(
     };
     timeout(
         DEADLINE,
-        apply(
-            &store,
-            scope,
-            id,
-            command.expected_revision,
-            commercial,
-            sees,
-        ),
+        apply(store, scope, id, expected_revision, commercial, sees),
     )
     .await
     .unwrap_or_else(|error| {
@@ -547,6 +702,125 @@ async fn set(
             mongodb::error::Error::custom(error),
         )
     })
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SetFurtherSuppliers {
+    expected_revision: u32,
+    suppliers: Vec<FurtherSupplier>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PreferSupplier {
+    expected_revision: u32,
+    partner_id: Uuid,
+}
+
+/// The stored facts of an Article that is at the expected revision.
+async fn facts_at(
+    store: &Store,
+    scope: Scope,
+    id: &str,
+    expected_revision: u32,
+) -> Result<(Uuid, Facts), Box<Response>> {
+    let refuse = |status, detail| Err(Box::new(problem(status, detail)));
+    let Some(id) = article_id(id) else {
+        return refuse(StatusCode::BAD_REQUEST, "Invalid Article ID");
+    };
+    if expected_revision == 0 || expected_revision == u32::MAX {
+        return refuse(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "Invalid expected revision",
+        );
+    }
+    match store.get(scope, id).await {
+        Ok(Some(article)) if article.revision != expected_revision => {
+            refuse(StatusCode::CONFLICT, "Article revision no longer matches")
+        }
+        Ok(Some(article)) => match article.commercial {
+            Some(commercial) => Ok((id, commercial.facts)),
+            None => refuse(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "Say first what kind of article it is",
+            ),
+        },
+        Ok(None) => refuse(StatusCode::NOT_FOUND, "Article not found"),
+        Err(error) => Err(Box::new(unavailable("read_article_commercial", error))),
+    }
+}
+
+async fn set_further_suppliers(
+    State(store): State<Store>,
+    Extension(scope): Extension<Scope>,
+    Extension(sees): Extension<SeesPurchasePrices>,
+    Path(id): Path<String>,
+    body: Result<Json<SetFurtherSuppliers>, JsonRejection>,
+) -> Response {
+    let Json(mut command) = match body {
+        Ok(body) => body,
+        Err(rejection) => return problem(rejection.status(), "Invalid JSON request"),
+    };
+    if !sees.0 && command.suppliers.iter().any(FurtherSupplier::names_price) {
+        return problem(
+            StatusCode::FORBIDDEN,
+            "Setting a purchase price needs the permission master-data.purchase-price.read",
+        );
+    }
+    let (id, mut facts) = match facts_at(&store, scope, &id, command.expected_revision).await {
+        Ok(found) => found,
+        Err(response) => return *response,
+    };
+    if !sees.0 {
+        // Whoever may not see a price cannot clear it either.
+        for supplier in &mut command.suppliers {
+            if let Some(stored) = facts
+                .further_suppliers
+                .iter()
+                .find(|stored| stored.partner_id == supplier.partner_id)
+            {
+                supplier.purchase_price = stored.purchase_price.clone();
+                supplier.purchase_price_breaks = stored.purchase_price_breaks.clone();
+            }
+        }
+    }
+    facts.further_suppliers = command.suppliers;
+    if let Err(detail) = facts.validate() {
+        return problem(StatusCode::UNPROCESSABLE_ENTITY, detail);
+    }
+    save(&store, scope, id, command.expected_revision, facts, sees).await
+}
+
+async fn prefer_supplier(
+    State(store): State<Store>,
+    Extension(scope): Extension<Scope>,
+    Extension(sees): Extension<SeesPurchasePrices>,
+    Path(id): Path<String>,
+    body: Result<Json<PreferSupplier>, JsonRejection>,
+) -> Response {
+    let Json(command) = match body {
+        Ok(body) => body,
+        Err(rejection) => return problem(rejection.status(), "Invalid JSON request"),
+    };
+    // It changes the purchase price of the article.
+    if !sees.0 {
+        return problem(
+            StatusCode::FORBIDDEN,
+            "Changing the preferred supplier here needs the permission master-data.purchase-price.read",
+        );
+    }
+    let (id, mut facts) = match facts_at(&store, scope, &id, command.expected_revision).await {
+        Ok(found) => found,
+        Err(response) => return *response,
+    };
+    if let Err(detail) = facts
+        .prefer(command.partner_id)
+        .and_then(|()| facts.validate())
+    {
+        return problem(StatusCode::UNPROCESSABLE_ENTITY, detail);
+    }
+    save(&store, scope, id, command.expected_revision, facts, sees).await
 }
 
 pub(crate) async fn apply(
@@ -558,17 +832,27 @@ pub(crate) async fn apply(
     sees: SeesPurchasePrices,
 ) -> Response {
     const OPERATION: &str = "set_article_commercial";
-    if let Some(supplier) = &commercial.facts.preferred_supplier {
+    let facts = &commercial.facts;
+    let suppliers = facts
+        .preferred_supplier
+        .iter()
+        .map(|own| (own.partner_id, "Preferred supplier"))
+        .chain(
+            facts
+                .further_suppliers
+                .iter()
+                .map(|own| (own.partner_id, "Further supplier")),
+        );
+    for (supplier, role) in suppliers {
         // Partners are never deleted and roles are only added, so the check stays true.
-        match partners::is_supplier(store, scope, supplier.partner_id).await {
+        match partners::is_supplier(store, scope, supplier).await {
             Ok(true) => {}
             // An absent or foreign Article answers 404 whatever the supplier.
             Ok(false) => {
                 return match store.get(scope, id).await {
-                    Ok(Some(_)) => problem(
-                        StatusCode::UNPROCESSABLE_ENTITY,
-                        "Preferred supplier must be a supplier of this company",
-                    ),
+                    Ok(Some(_)) => Problem::new(StatusCode::UNPROCESSABLE_ENTITY)
+                        .with_detail(format!("{role} must be a supplier of this company"))
+                        .into_response(),
                     Ok(None) => problem(StatusCode::NOT_FOUND, "Article not found"),
                     Err(error) => unavailable(OPERATION, error),
                 };
@@ -596,7 +880,7 @@ pub(crate) async fn apply(
         .return_document(mongodb::options::ReturnDocument::After)
         .await;
     match updated {
-        Ok(Some(article)) => match ArticleView::read(store, article, sees).await {
+        Ok(Some(article)) => match index_and_read(store, scope, article, sees).await {
             Ok(view) => Json(view).into_response(),
             Err(error) => unavailable(OPERATION, error),
         },
@@ -607,6 +891,17 @@ pub(crate) async fn apply(
         },
         Err(error) => unavailable(OPERATION, error),
     }
+}
+
+/// The supplier's numbers find the Article, like its own number and name.
+async fn index_and_read(
+    store: &Store,
+    scope: Scope,
+    article: crate::domain::Article,
+    sees: SeesPurchasePrices,
+) -> mongodb::error::Result<ArticleView> {
+    store.index_article(scope, article.id).await?;
+    ArticleView::read(store, article, sees).await
 }
 
 #[cfg(test)]
@@ -633,6 +928,90 @@ mod tests {
         assert_eq!(part.validate(), Ok(()));
         let machine = facts(json!({"kind": "machine"}));
         assert_eq!(machine.validate(), Ok(()));
+    }
+
+    fn bearing() -> Facts {
+        facts(json!({
+            "kind": "bought_in_part",
+            "purchase_price": price("4.2", "EUR"),
+            "purchase_price_breaks": [{"from": {"value": "100", "unit": "EA"}, "price": price("3.9", "EUR")}],
+            "preferred_supplier": {"partner_id": Uuid::from_u128(1).to_string(), "lead_time_days": 2,
+                                   "supplier_article_number": "6204-2RS"},
+            "further_suppliers": [
+                {"partner_id": Uuid::from_u128(2).to_string(), "lead_time_days": 9,
+                 "supplier_article_number": "KL 20x47", "purchase_price": price("3.1", "EUR")},
+                {"partner_id": Uuid::from_u128(3).to_string(), "lead_time_days": 1},
+            ],
+        }))
+    }
+
+    #[test]
+    fn a_further_supplier_becomes_the_preferred_one_and_back() {
+        let before = bearing();
+        assert_eq!(before.validate(), Ok(()));
+        let mut part = before.clone();
+        part.prefer(Uuid::from_u128(2)).unwrap();
+        assert_eq!(part.validate(), Ok(()));
+        let preferred = part.preferred_supplier.as_ref().unwrap();
+        assert_eq!(preferred.partner_id, Uuid::from_u128(2));
+        assert_eq!(
+            preferred.supplier_article_number.as_deref(),
+            Some("KL 20x47")
+        );
+        assert_eq!(
+            part.purchase_price.as_ref().unwrap().amount.to_string(),
+            "3.1"
+        );
+        assert!(part.purchase_price_breaks.is_empty());
+        part.prefer(Uuid::from_u128(1)).unwrap();
+        assert_eq!(part, before);
+        // Without a price the article would lose its purchase price.
+        assert!(part.prefer(Uuid::from_u128(3)).is_err());
+        assert!(part.prefer(Uuid::from_u128(4)).is_err());
+        assert_eq!(part, before);
+    }
+
+    #[test]
+    fn each_supplier_stands_once_at_an_article() {
+        let mut part = bearing();
+        part.further_suppliers[1].partner_id = Uuid::from_u128(1);
+        assert!(part.validate().is_err());
+        part.further_suppliers[1].partner_id = Uuid::from_u128(2);
+        assert!(part.validate().is_err());
+        // Another preferred supplier leaves the list of the others.
+        let others = bearing().others(Some(&PreferredSupplier {
+            partner_id: Uuid::from_u128(2),
+            lead_time_days: 0,
+            supplier_article_number: None,
+        }));
+        assert_eq!(others.len(), 1);
+        assert_eq!(others[0].partner_id, Uuid::from_u128(3));
+    }
+
+    #[test]
+    fn a_kept_article_learns_who_sold_its_duplicate() {
+        let mut kept = facts(json!({
+            "kind": "bought_in_part",
+            "purchase_price": price("4", "EUR"),
+            "preferred_supplier": {"partner_id": Uuid::from_u128(3).to_string(), "lead_time_days": 1},
+        }));
+        assert_eq!(kept.take_suppliers_of(&bearing()), 2);
+        assert_eq!(kept.validate(), Ok(()));
+        let first = &kept.further_suppliers[0];
+        assert_eq!(first.partner_id, Uuid::from_u128(1));
+        assert_eq!(
+            first.purchase_price.as_ref().unwrap().amount.to_string(),
+            "4.2"
+        );
+        assert_eq!(first.purchase_price_breaks.len(), 1);
+        assert_eq!(kept.take_suppliers_of(&bearing()), 0);
+        // A price for another unit says nothing about this one.
+        let mut metre = facts(json!({
+            "kind": "goods",
+            "purchase_price": {"amount": "4", "currency": "EUR", "per": {"value": "1", "unit": "M"}},
+        }));
+        assert_eq!(metre.take_suppliers_of(&bearing()), 3);
+        assert!(metre.further_suppliers.iter().all(|own| !own.names_price()));
     }
 
     #[test]

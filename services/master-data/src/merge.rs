@@ -2,8 +2,8 @@
 //!
 //! Kept simple and safe: no reference in another service is rewritten, and nothing is deleted.
 //! A duplicate Article becomes obsolete with the kept one as its approved, preferred
-//! replacement, so documents that name it stay readable and point to its successor; its tags
-//! and pictures move over. A duplicate partner is marked as merged into the kept one, leaves
+//! replacement, so documents that name it stay readable and point to its successor; its tags,
+//! pictures and suppliers move over. A duplicate partner is marked as merged into the kept one, leaves
 //! the lists and searches, and its tags move over; the kept partner lists what was merged
 //! into it and is the preferred supplier of the duplicate's Articles. Repeating a merge
 //! answers the same.
@@ -61,6 +61,8 @@ struct Merged {
     moved_tags: usize,
     /// Pictures that moved (Articles only).
     moved_images: usize,
+    /// Suppliers of the duplicate the kept Article now names beside its own.
+    moved_suppliers: usize,
     /// True when the duplicate was already merged into the kept record.
     replayed: bool,
 }
@@ -190,7 +192,7 @@ async fn merge_articles(
     duplicate: &Side,
     kept: &Side,
     session: &mut ClientSession,
-) -> mongodb::error::Result<usize> {
+) -> mongodb::error::Result<(usize, usize)> {
     let refused = |detail| mongodb::error::Error::custom(Refused(detail));
     let reason = format!("Duplicate of {}, merged", kept.code);
     if let Err(detail) =
@@ -208,7 +210,53 @@ async fn merge_articles(
         }
         article_management::Outcome::Rejected(detail) => return Err(refused(detail)),
     }
-    article_images::move_in(store, scope, duplicate.id, kept.id, session).await
+    let images = article_images::move_in(store, scope, duplicate.id, kept.id, session).await?;
+    let suppliers = move_suppliers(store, scope, duplicate.id, kept.id, session).await?;
+    Ok((images, suppliers))
+}
+
+/// Often the same part was entered once per supplier: the kept Article learns who else sells
+/// it, under which number and at which price.
+async fn move_suppliers(
+    store: &Store,
+    scope: Scope,
+    duplicate: Uuid,
+    kept: Uuid,
+    session: &mut ClientSession,
+) -> mongodb::error::Result<usize> {
+    let mut facts = Vec::new();
+    for id in [duplicate, kept] {
+        let article = store
+            .articles()
+            .find_one(Store::scoped_id(scope, id))
+            .session(&mut *session)
+            .await?;
+        facts.extend(article.and_then(|article| article.commercial));
+    }
+    let [duplicate, own] = facts.as_mut_slice() else {
+        return Ok(0);
+    };
+    let moved = own.facts.take_suppliers_of(&duplicate.facts);
+    if moved > 0 {
+        let further =
+            bson::to_bson(&own.facts.further_suppliers).map_err(mongodb::error::Error::custom)?;
+        store
+            .articles()
+            .update_one(
+                Store::scoped_id(scope, kept),
+                doc! {
+                    "$set": {
+                        "commercial.further_suppliers": further,
+                        "commercial.updated_at": article_management::now(),
+                        "commercial.updated_by": scope.actor.to_string(),
+                    },
+                    "$inc": { "revision": 1 },
+                },
+            )
+            .session(session)
+            .await?;
+    }
+    Ok(moved)
 }
 
 async fn articles(
@@ -238,16 +286,17 @@ async fn articles(
         let (Some(duplicate), Some(kept)) = (side(&rows[0], "sku"), side(&rows[1], "sku")) else {
             return Err(problem(StatusCode::NOT_FOUND, "Article not found"));
         };
-        let merged = |moved_tags, moved_images, replayed| Merged {
+        let merged = |moved_tags, (moved_images, moved_suppliers), replayed| Merged {
             kept: kept.clone(),
             merged: duplicate.clone(),
             moved_tags,
             moved_images,
+            moved_suppliers,
             replayed,
         };
         if lifecycle(&rows[0]) == "obsolete" {
             if approved(&store, scope, duplicate.id, kept.id).await {
-                return Ok(merged(0, 0, true));
+                return Ok(merged(0, (0, 0), true));
             }
             return Err(problem(
                 StatusCode::CONFLICT,
@@ -269,7 +318,7 @@ async fn articles(
             .start_session()
             .await
             .map_err(|error| unavailable("merge_articles", error))?;
-        let moved_images = session
+        let moved = session
             .start_transaction()
             .and_run(
                 (&store, &duplicate, &kept),
@@ -278,8 +327,14 @@ async fn articles(
                 },
             )
             .await;
-        match moved_images {
-            Ok(moved_images) => Ok(merged(moved_tags, moved_images, false)),
+        match moved {
+            Ok(moved) => {
+                store
+                    .index_article(scope, kept.id)
+                    .await
+                    .map_err(|error| unavailable("merge_articles", error))?;
+                Ok(merged(moved_tags, moved, false))
+            }
             Err(error) => match error.get_custom::<Refused>() {
                 Some(Refused(detail)) => Err(problem(StatusCode::UNPROCESSABLE_ENTITY, detail)),
                 None => Err(unavailable("merge_articles", error)),
@@ -327,6 +382,7 @@ async fn partners(
             merged: duplicate.clone(),
             moved_tags,
             moved_images: 0,
+            moved_suppliers: 0,
             replayed,
         };
         let into = |row: &Document| {
@@ -402,6 +458,9 @@ async fn partners(
             )
             .await
             .map_err(|error| unavailable("merge_partners", error))?;
+        rename_further_supplier(&store, scope, duplicate.id, kept.id)
+            .await
+            .map_err(|error| unavailable("merge_partners", error))?;
         let mut filter = Store::scoped_id(scope, duplicate.id);
         filter.insert("revision", revision);
         filter.insert("merged_into", doc! { "$exists": false });
@@ -437,6 +496,57 @@ async fn partners(
         Ok(Err(response)) => response,
         Err(error) => unavailable("merge_partners", mongodb::error::Error::custom(error)),
     }
+}
+
+/// The kept partner takes the duplicate's place among the further suppliers of Articles. An
+/// Article that names both keeps the entry of the kept one.
+async fn rename_further_supplier(
+    store: &Store,
+    scope: Scope,
+    duplicate: Uuid,
+    kept: Uuid,
+) -> mongodb::error::Result<()> {
+    const FURTHER: &str = "commercial.further_suppliers";
+    let (duplicate, kept) = (duplicate.to_string(), kept.to_string());
+    let articles = store.articles();
+    let named = |partner: &str| {
+        let mut filter = Store::scope_selector(scope);
+        filter.insert("commercial.further_suppliers.partner_id", partner);
+        filter
+    };
+    // The preferred supplier is the kept one by now; it stands nowhere else.
+    let mut both = named(&kept);
+    both.insert("commercial.preferred_supplier.partner_id", &kept);
+    articles
+        .update_many(
+            both,
+            doc! { "$pull": { FURTHER: { "partner_id": &kept } }, "$inc": { "revision": 1 } },
+        )
+        .await?;
+    let mut already = named(&duplicate);
+    already.insert(
+        "$or",
+        vec![
+            doc! { "commercial.preferred_supplier.partner_id": &kept },
+            doc! { FURTHER: { "$elemMatch": { "partner_id": &kept } } },
+        ],
+    );
+    articles
+        .update_many(
+            already,
+            doc! { "$pull": { FURTHER: { "partner_id": &duplicate } }, "$inc": { "revision": 1 } },
+        )
+        .await?;
+    articles
+        .update_many(
+            named(&duplicate),
+            doc! {
+                "$set": { "commercial.further_suppliers.$.partner_id": &kept },
+                "$inc": { "revision": 1 },
+            },
+        )
+        .await?;
+    Ok(())
 }
 
 #[cfg(test)]

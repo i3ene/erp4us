@@ -382,6 +382,7 @@ pub(super) struct ArticleFacts {
     /// The caller may not see purchase prices; Master Data left the price out.
     pub price_withheld: bool,
     pub preferred_supplier: Option<PreferredSupplier>,
+    pub further_suppliers: Vec<FurtherSupplier>,
     pub minimum_stock: Option<Amount>,
     /// The company builds it from a released bill of materials instead of buying it.
     pub assembled: bool,
@@ -447,6 +448,25 @@ pub(super) struct CheaperBreak {
 }
 
 impl ArticleFacts {
+    /// The facts as they are when a person buys from this supplier: one of the further ones
+    /// counts with its own number, lead time and price. Without a price there, the article's
+    /// purchase price is the best that is known.
+    fn bought_from(&self, supplier: Uuid) -> Self {
+        let mut facts = self.clone();
+        if let Some(own) = self
+            .further_suppliers
+            .iter()
+            .find(|own| own.terms.partner_id == supplier)
+        {
+            facts.preferred_supplier = Some(own.terms.clone());
+            facts.purchase_price_breaks = own.purchase_price_breaks.clone();
+            if own.purchase_price.is_some() {
+                facts.purchase_price = own.purchase_price.clone();
+            }
+        }
+        facts
+    }
+
     /// The purchase price for `quantity`: that of the highest break it reaches, with the
     /// break's start, else the single price.
     fn price_for(&self, quantity: &Quantity) -> Option<(UnitPrice, Option<Quantity>)> {
@@ -519,6 +539,17 @@ pub(super) struct PreferredSupplier {
     /// The supplier's own number for the article (#686).
     #[serde(default)]
     pub supplier_article_number: Option<String>,
+}
+
+/// Another supplier of the article, on its own terms.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq)]
+pub(super) struct FurtherSupplier {
+    #[serde(flatten)]
+    pub terms: PreferredSupplier,
+    #[serde(default)]
+    pub purchase_price: Option<UnitPrice>,
+    #[serde(default)]
+    pub purchase_price_breaks: Vec<PriceBreak>,
 }
 
 /// Why a missing part is not on a proposed purchase order.
@@ -902,7 +933,7 @@ pub(super) enum Refused {
 }
 
 /// One purchase order from this supplier with exactly these lines. An article's lead time counts
-/// when this supplier is its preferred supplier.
+/// when the article names this supplier, preferred or not.
 pub(super) fn stated(
     supplier: Supplier,
     wanted: &[Wanted],
@@ -911,7 +942,7 @@ pub(super) fn stated(
 ) -> Result<ProposedOrder, Refused> {
     let mut lines = Vec::with_capacity(wanted.len());
     for line in wanted {
-        let mut breaks: Option<&ArticleFacts> = None;
+        let mut breaks: Option<ArticleFacts> = None;
         let (part, name, quantity, price, (lead, number), version) = match line {
             Wanted::Article {
                 part,
@@ -921,7 +952,8 @@ pub(super) fn stated(
                 let article = facts
                     .get(&part.sku)
                     .and_then(Option::as_ref)
-                    .ok_or_else(|| Refused::UnknownArticle(part.sku.clone()))?;
+                    .ok_or_else(|| Refused::UnknownArticle(part.sku.clone()))?
+                    .bought_from(supplier.id);
                 if article.discontinued {
                     return Err(Refused::Discontinued(part.sku.clone()));
                 }
@@ -929,29 +961,23 @@ pub(super) fn stated(
                     .clone()
                     .or_else(|| article.purchase_price.clone())
                     .ok_or_else(|| Refused::NoPurchasePrice(part.sku.clone()))?;
-                // Lead time, article number and quantity breaks belong to the preferred
-                // supplier only; a stated price has no break.
+                // Lead time, article number and quantity breaks belong to a supplier the article
+                // names; a stated price has no break.
                 let preferred = article
                     .preferred_supplier
                     .as_ref()
                     .filter(|preferred| preferred.partner_id == supplier.id);
-                if preferred.is_some() && unit_price.is_none() {
-                    breaks = Some(article);
-                }
                 let lead = preferred.map_or((0, None), |preferred| {
                     (
                         preferred.lead_time_days,
                         preferred.supplier_article_number.clone(),
                     )
                 });
-                (
-                    Some(part.clone()),
-                    article.name.clone(),
-                    *quantity,
-                    price,
-                    lead,
-                    article.version.clone(),
-                )
+                let named = (article.name.clone(), article.version.clone());
+                if preferred.is_some() && unit_price.is_none() {
+                    breaks = Some(article);
+                }
+                (Some(part.clone()), named.0, *quantity, price, lead, named.1)
             }
             Wanted::Text {
                 text,
@@ -967,14 +993,18 @@ pub(super) fn stated(
             ),
         };
         let counted = quantity.quantity().map_err(|_| Refused::PriceUnit)?;
-        let (price, price_break_from) = match breaks.and_then(|article| article.price_for(&counted))
+        let (price, price_break_from) = match breaks
+            .as_ref()
+            .and_then(|article| article.price_for(&counted))
         {
             Some((price, from)) => (price, from),
             None => (price, None),
         };
         let net =
             line_net(&counted, &price, Rounding::COMMERCIAL).map_err(|_| Refused::PriceUnit)?;
-        let cheaper_break = breaks.and_then(|article| article.cheaper_break(&counted, &net));
+        let cheaper_break = breaks
+            .as_ref()
+            .and_then(|article| article.cheaper_break(&counted, &net));
         lines.push(ProposedLine {
             part,
             name,
@@ -1079,10 +1109,58 @@ pub(super) mod tests {
                 lead_time_days: days,
                 supplier_article_number: None,
             }),
+            further_suppliers: Vec::new(),
             minimum_stock: None,
             assembled: false,
             purchase_unit: None,
         })
+    }
+
+    #[test]
+    fn an_order_at_a_further_supplier_takes_its_number_price_and_lead_time() {
+        let mut bearing = facts(Some(price("4.2", "1")), Some((1, 2))).unwrap();
+        bearing.further_suppliers = vec![FurtherSupplier {
+            terms: PreferredSupplier {
+                partner_id: Uuid::from_u128(2),
+                lead_time_days: 9,
+                supplier_article_number: Some("KL 20x47".into()),
+            },
+            purchase_price: Some(price("3.1", "1")),
+            purchase_price_breaks: vec![PriceBreak {
+                from: Quantity::parse("100", "EA").unwrap(),
+                price: price("2.9", "1"),
+            }],
+        }];
+        let today = jiff::civil::date(2026, 12, 1);
+        let wanted = |quantity| {
+            [Wanted::Article {
+                part: part("MB-BOLT"),
+                quantity: pieces(quantity),
+                unit_price: None,
+            }]
+        };
+        let known = HashMap::from([("MB-BOLT".into(), Some(bearing.clone()))]);
+        let order = stated(supplier(2, "K-2"), &wanted(10), &known, today).unwrap();
+        assert_eq!(order.expected_date, "2026-12-10");
+        let line = &order.lines[0];
+        assert_eq!(line.supplier_article_number.as_deref(), Some("KL 20x47"));
+        assert_eq!(line.unit_price, price("3.1", "1"));
+        let order = stated(supplier(2, "K-2"), &wanted(100), &known, today).unwrap();
+        assert_eq!(order.lines[0].unit_price, price("2.9", "1"));
+        // The preferred supplier and one the article does not name stay as they were.
+        let order = stated(supplier(1, "K-1"), &wanted(10), &known, today).unwrap();
+        assert_eq!(order.lines[0].unit_price, price("4.2", "1"));
+        assert_eq!(order.expected_date, "2026-12-03");
+        let order = stated(supplier(3, "K-3"), &wanted(10), &known, today).unwrap();
+        assert_eq!(order.lines[0].unit_price, price("4.2", "1"));
+        assert_eq!(order.lines[0].supplier_article_number, None);
+        // Without a recorded price the article's purchase price is proposed.
+        bearing.further_suppliers[0].purchase_price = None;
+        bearing.further_suppliers[0].purchase_price_breaks.clear();
+        let known = HashMap::from([("MB-BOLT".into(), Some(bearing))]);
+        let order = stated(supplier(2, "K-2"), &wanted(10), &known, today).unwrap();
+        assert_eq!(order.lines[0].unit_price, price("4.2", "1"));
+        assert_eq!(order.lines[0].lead_time_days, 9);
     }
 
     #[test]
