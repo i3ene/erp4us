@@ -741,8 +741,8 @@ paths:
         one purchase order per supplier and currency, or several of at most 50 lines. Stock of every product revision counts;
         a line names the revision only where Inventory keeps exactly one. An article the company
         builds and that has no preferred supplier is in unresolved with the reason assembled. Checks up to
-        1,000 articles with a minimum stock in SKU order and proposes at most 200; complete is
-        false when there are more to check. A read: it writes nothing.
+        1,000 articles with a minimum stock, those with a preferred supplier first and both in SKU
+        order, and proposes at most 200; complete is false when there are more to check. A read: it writes nothing.
       responses:
         '200':
           description: The current reorder proposal.

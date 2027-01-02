@@ -592,6 +592,8 @@ struct ArticleListQuery {
     limit: Option<u8>,
     /// `true`: only Articles with a minimum stock.
     minimum_stock: Option<bool>,
+    /// `true`: only Articles with a preferred supplier, `false`: only those without.
+    with_preferred_supplier: Option<bool>,
     /// Only Articles with this preferred supplier, and with its own number for them.
     preferred_supplier: Option<Uuid>,
     supplier_article_number: Option<String>,
@@ -660,6 +662,7 @@ async fn list(
                 prefix,
                 name,
                 with_minimum_stock: query.minimum_stock == Some(true),
+                with_preferred_supplier: query.with_preferred_supplier,
                 preferred_supplier: query.preferred_supplier,
                 supplier_article_number,
             },

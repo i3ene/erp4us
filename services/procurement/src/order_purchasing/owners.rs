@@ -761,17 +761,20 @@ struct ArticleSummary {
     sku: String,
 }
 
-/// The SKUs of the articles that have a minimum stock, in SKU order, and whether that is all
-/// of them. It stops early at `until`.
+/// The SKUs of the articles that have a minimum stock and whether that is all of them. Those with
+/// a supplier come first, so the articles nobody can buy never hide them. It stops early at
+/// `until`.
 pub(crate) async fn stocked_articles(
     bearer: &HeaderValue,
     scope: Scope,
     until: Instant,
 ) -> Result<(Vec<String>, bool), StatusCode> {
     let mut skus = Vec::new();
+    let mut supplied = true;
     let mut after: Option<String> = None;
     loop {
-        let mut query = json!({"minimum_stock": true, "limit": ARTICLE_PAGE});
+        let mut query = json!({
+            "minimum_stock": true, "with_preferred_supplier": supplied, "limit": ARTICLE_PAGE});
         if let Some(sku) = &after {
             query["after"] = json!(sku);
         }
@@ -794,6 +797,7 @@ pub(crate) async fn stocked_articles(
             Some(next) if skus.len() < MAX_STOCKED_ARTICLES && Instant::now() < until => {
                 after = Some(next)
             }
+            None if supplied => (supplied, after) = (false, None),
             Some(_) => {
                 skus.truncate(MAX_STOCKED_ARTICLES);
                 return Ok((skus, false));
