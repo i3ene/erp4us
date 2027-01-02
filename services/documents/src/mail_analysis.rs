@@ -204,6 +204,10 @@ pub(crate) struct Analysis {
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 pub(crate) struct RequestedLine {
     pub(crate) quantity: u32,
+    /// A different quantity the mail states for the same article, as in its text beside an
+    /// attached order.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) other_quantity: Option<u32>,
     pub(crate) article: String,
 }
 
@@ -374,12 +378,12 @@ pub(crate) fn rule_type(facts: &Facts<'_>) -> MailType {
     }
 }
 
+/// The plain word comes last: in a subject it is often followed by something else.
 const ORDER_LABELS: &[&str] = &[
     "bestellnummer",
     "bestell-nr",
     "bestellnr",
     "bestellung nr",
-    "bestellung",
     "order number",
     "order no",
     "order #",
@@ -387,6 +391,7 @@ const ORDER_LABELS: &[&str] = &[
     "po number",
     "po no",
     "po #",
+    "bestellung",
 ];
 /// Our own record number prefixes: never a customer's order number.
 const OURS: &[&str] = &["SQ-", "SO-", "PO-", "INV-", "DN-"];
@@ -406,11 +411,11 @@ fn order_token(token: &str) -> Option<String> {
 
 /// The customer's order number after a label such as "Bestellnummer:" or "Order No.".
 pub(crate) fn customer_order_number(subject: &str, text: &str) -> Option<String> {
-    for source in [subject, text] {
-        let lower = source.to_lowercase();
-        // Lowercasing keeps the byte offsets of ASCII labels only when the text before is
-        // ASCII-stable; work on the lowercase text throughout.
-        for label in ORDER_LABELS {
+    // Lowercasing keeps the byte offsets of ASCII labels only when the text before is
+    // ASCII-stable; work on the lowercase text throughout.
+    let sources = [subject.to_lowercase(), text.to_lowercase()];
+    for label in ORDER_LABELS {
+        for lower in &sources {
             let mut from = 0;
             while let Some(found) = lower[from..].find(label) {
                 let start = from + found + label.len();
@@ -542,13 +547,17 @@ payment_reminder (a reminder to pay or a question about an invoice), complaint (
 service or repair request), newsletter (newsletter, advertising or spam), other.\n\
 priority is high (reminders, complaints, order changes, urgent requests), low (newsletters, \
 advertising) or normal.\n\
+documents are the texts of attached files and part of the mail: often the request or the order \
+itself is attached.\n\
 summary is one plain sentence of at most 160 characters, in the language the mail is written \
 in, saying what the sender wants.\n\
 customer_order_number is the customer's own order number exactly as written in the mail, for \
 customer_order and order_change only; otherwise null.\n\
 lines is, for customer_request and customer_order only, what the customer asks a price for or \
 orders: a list of at most 20 objects {\"quantity\": whole number, \"article\": the article \
-number or name exactly as written in the mail}; otherwise [].";
+number or name exactly as written in the mail}; otherwise []. Only if the text and a document \
+state different quantities for the same article, give the document's as quantity and add \
+\"other_quantity\": the one in the text.";
 
 impl Analyzer {
     pub(crate) fn from_env() -> io::Result<Option<Self>> {
@@ -638,16 +647,31 @@ impl Analyzer {
         true
     }
 
-    /// The user message: the mail as JSON data, its text cut to what the route accepts.
-    fn user_message(&self, subject: &str, file_names: &[&str], text: &str) -> String {
+    /// The user message: the mail as JSON data, its text and the texts of its attachments cut
+    /// to what the route accepts. A long text leaves at least half the room to the attachments.
+    fn user_message(
+        &self,
+        subject: &str,
+        file_names: &[&str],
+        text: &str,
+        documents: &[&str],
+    ) -> String {
         let room = self
             .budget
             .max_input_bytes
             .saturating_sub(SYSTEM.len() + subject.len() + 64 * file_names.len() + 256);
-        let mut end = text.len().min(room);
-        while !text.is_char_boundary(end) {
-            end -= 1;
-        }
+        let attached: usize = documents.iter().map(|text| json_len(text) + 8).sum();
+        let text = cut(text, (room / 2).max(room.saturating_sub(attached)));
+        let mut room = room.saturating_sub(json_len(text));
+        let documents: Vec<&str> = documents
+            .iter()
+            .map(|document| {
+                let document = cut(document, room.saturating_sub(8));
+                room = room.saturating_sub(json_len(document) + 8);
+                document
+            })
+            .filter(|document| !document.trim().is_empty())
+            .collect();
         let names: Vec<String> = file_names
             .iter()
             .map(|name| name.chars().take(60).collect())
@@ -655,7 +679,8 @@ impl Analyzer {
         serde_json::json!({
             "subject": subject,
             "attachments": names,
-            "text": &text[..end],
+            "text": text,
+            "documents": documents,
         })
         .to_string()
     }
@@ -694,6 +719,32 @@ impl Analyzer {
             Err(_) => (Err(Failure::Invalid), None),
         }
     }
+}
+
+/// Bytes a character takes in a JSON string.
+fn json_bytes(c: char) -> usize {
+    match c {
+        '"' | '\\' | '\n' | '\r' | '\t' => 2,
+        c if c.is_control() => 6,
+        c => c.len_utf8(),
+    }
+}
+
+fn json_len(text: &str) -> usize {
+    text.chars().map(json_bytes).sum()
+}
+
+/// The start of a text that takes at most `room` bytes in a JSON string.
+fn cut(text: &str, room: usize) -> &str {
+    let mut used = 0;
+    let end = text
+        .char_indices()
+        .find(|(_, c)| {
+            used += json_bytes(*c);
+            used > room
+        })
+        .map_or(text.len(), |(at, _)| at);
+    &text[..end]
 }
 
 /// What is taken from the model's answer.
@@ -744,8 +795,19 @@ fn checked_lines(raw: &serde_json::Value, mail: &str) -> Vec<RequestedLine> {
                 .iter()
                 .any(|known| known.article.eq_ignore_ascii_case(&article))
         {
+            // Only a second quantity the mail really states.
+            let other_quantity = line["other_quantity"]
+                .as_u64()
+                .filter(|other| *other != quantity && (1..=1_000_000).contains(other))
+                .filter(|other| {
+                    let other = other.to_string();
+                    mail.split(|c: char| !c.is_ascii_digit())
+                        .any(|number| number == other)
+                })
+                .map(|other| other as u32);
             lines.push(RequestedLine {
                 quantity: quantity as u32,
+                other_quantity,
                 article,
             });
         }
@@ -863,7 +925,8 @@ pub(crate) async fn run(app: &App, mailbox: &Mailbox) {
         .mail
         .messages
         .find(filter)
-        .projection(crate::mail_search::without_search())
+        // With the texts of the attachments, which the search keeps.
+        .projection(doc! { "search_terms": 0 })
         .sort(doc! { "created_at": 1 })
         .limit(BATCH)
         .await
@@ -943,10 +1006,15 @@ async fn analyse(
         .iter()
         .map(|attachment| attachment.file_name.as_str())
         .collect();
-    let user = analyzer.user_message(&mail.subject, &names, &text);
+    let documents: Vec<&str> = (mail.search.iter())
+        .filter(|section| section.file_name.is_some())
+        .map(|section| section.text.as_str())
+        .collect();
+    let user = analyzer.user_message(&mail.subject, &names, &text, &documents);
     let (outcome, used) = analyzer.call(adapter, &user).await;
     settle(&app.mail.usage, reserved, used).await;
-    let searched = format!("{}\n{}", mail.subject, text);
+    let whole = format!("{text}\n{}", documents.join("\n"));
+    let searched = format!("{}\n{whole}", mail.subject);
     match outcome.and_then(|answer| read_answer(&answer, &searched)) {
         Ok(answer) => {
             let after = Analysis {
@@ -957,7 +1025,7 @@ async fn analyse(
                     answer
                         .mail_type
                         .customer_order()
-                        .then(|| customer_order_number(&mail.subject, &text))
+                        .then(|| customer_order_number(&mail.subject, &whole))
                         .flatten()
                 }),
                 lines: answer.lines,
@@ -1198,6 +1266,11 @@ mod tests {
         );
         assert_eq!(customer_order_number("Bestellung PO-00000007", ""), None);
         assert_eq!(customer_order_number("Bestellung", "ohne Nummer"), None);
+        // A label that says "number" wins over the plain word in the subject.
+        assert_eq!(
+            customer_order_number("Bestellung 2027-A Ersatzteile", "Bestellnummer: FB-4711"),
+            Some("FB-4711".into())
+        );
     }
 
     #[test]
@@ -1218,6 +1291,7 @@ mod tests {
                 // What is ordered, without the article the mail does not name.
                 lines: vec![RequestedLine {
                     quantity: 5,
+                    other_quantity: None,
                     article: "Motoren".into()
                 }],
             }
@@ -1236,10 +1310,12 @@ mod tests {
             vec![
                 RequestedLine {
                     quantity: 5,
+                    other_quantity: None,
                     article: "NM-1000".into()
                 },
                 RequestedLine {
                     quantity: 2,
+                    other_quantity: None,
                     article: "Motor groß".into()
                 },
             ]
@@ -1261,6 +1337,29 @@ mod tests {
         ] {
             assert_eq!(read_answer(bad, mail), Err(Failure::Invalid), "{bad}");
         }
+    }
+
+    #[test]
+    fn reads_the_attached_order_and_names_a_different_quantity() {
+        let config = r#"{"endpoint":"127.0.0.1:9","model":"m","max_input_tokens":4096,"monthly_token_limit":100000}"#;
+        let analyzer = Analyzer::new(serde_json::from_str(config).expect("syntax")).expect("valid");
+        let order = "Bestellnummer FB-4711\n12 Stück NM-1000";
+        let long = "\"lang\"\n".repeat(5000);
+        for text in ["Bitte liefern Sie 2 Stück NM-1000.", &long] {
+            let message =
+                analyzer.user_message("Bestellung", &["Order.pdf"], text, &[order, &long]);
+            assert!(SYSTEM.len() + message.len() <= analyzer.budget.max_input_bytes);
+            let sent: serde_json::Value = serde_json::from_str(&message).expect("JSON");
+            assert_eq!(sent["documents"][0], order);
+            assert!(text.starts_with(sent["text"].as_str().expect("text")));
+        }
+        let lines = |mail: &str| {
+            let raw =
+                serde_json::json!([{"quantity": 12, "other_quantity": 2, "article": "NM-1000"}]);
+            checked_lines(&raw, mail)[0].other_quantity
+        };
+        assert_eq!(lines("2 Stück NM-1000\n12 Stück NM-1000"), Some(2));
+        assert_eq!(lines("20 Stück NM-1000\n12 Stück NM-1000"), None);
     }
 
     #[test]

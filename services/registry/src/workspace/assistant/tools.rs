@@ -455,6 +455,11 @@ pub(super) fn known_id(
         .ok_or(InvalidArguments)
 }
 
+/// An article number however a person or a data sheet writes it: "XY.42" is XY-42.
+fn stated_sku(arguments: &Map<String, Value>) -> Result<String, InvalidArguments> {
+    intent::sku(&nabs_assistant_tools::stored_sku(&text(arguments, "sku")?)).ok_or(InvalidArguments)
+}
+
 pub(super) fn validate(
     name: &str,
     arguments: &Map<String, Value>,
@@ -471,7 +476,7 @@ pub(super) fn validate(
         }
         Tool::ArticleBySku => {
             only(arguments, &["sku"])?;
-            let sku = intent::sku(&text(arguments, "sku")?).ok_or(InvalidArguments)?;
+            let sku = stated_sku(arguments)?;
             json!({"sku": sku})
         }
         Tool::ArticleGet => {
@@ -523,7 +528,7 @@ pub(super) fn validate(
         }
         Tool::ArticleStock => {
             only(arguments, &["sku"])?;
-            let sku = intent::sku(&text(arguments, "sku")?).ok_or(InvalidArguments)?;
+            let sku = stated_sku(arguments)?;
             json!({"sku": sku})
         }
         Tool::SearchDocuments => {

@@ -16,10 +16,21 @@ fn reference(kind: &str, id: &str, number: Option<&str>) -> Value {
 
 /// Documents with one received mail of `mail_type`, an earlier mail and Procurement's order.
 async fn start(mail_type: &str, references: Vec<Value>, earlier: Vec<Value>) -> (Gateway, Mock) {
-    let mail = json!({"id": MAIL, "direction": "inbound", "state": "received", "from": "buyer@customer.example",
+    let from = if mail_type == "customer_order_again" {
+        "again"
+    } else {
+        "buyer"
+    };
+    let mail_type = mail_type.trim_end_matches("_again");
+    let mail = json!({"id": MAIL, "direction": "inbound", "state": "received", "from": format!("{from}@customer.example"),
         "subject": "AW: Bestellung", "references": references, "work": {"state": "new"},
         "analysis": {"type": mail_type, "customer_order_number": "4500-17"},
         "text": "Supplier: SUP-1\nArticle: AX-4 | 2027-02-02 | 2 EA | 12.00 EUR per 1 EA\nBestellnummer: 4500-17"});
+    let saved =
+        [("cancelled", "SO-00000008"), ("confirmed", "SO-00000009")].map(|(status, number)| {
+            json!({"kind": "legacy", "order_number": number, "late": false,
+            "order": {"id": ORDER, "status": status, "customer": {"id": PARTNER}}})
+        });
     let order = json!({"purchase_order_number":"PO-00000042","purchase_order_id":PO,
         "revision":3,"state":"issued","expected_date":"2027-01-30","supplier":{"code":"SUP-1","name":"Synthetic Works"},
         "lines":[{"line_id":"00000000-0000-4000-8000-000000000022","supplier_article_number":"AX-4","received":{"value":"0","unit":"EA"},"quantity":{"value":"2","unit":"EA"},
@@ -28,6 +39,10 @@ async fn start(mail_type: &str, references: Vec<Value>, earlier: Vec<Value>) -> 
         "/v1/documents/mail/00000000-0000-4000-8000-000000000044" => Reply::json(200, &mail),
         "/v1/documents/mail?direction=inbound&customer_order=4500-17&limit=20" => {
             Reply::json(200, &json!({"items": earlier}))
+        }
+        "/v1/sales/order-directory/combined?customer_reference=4500-17&limit=20" => {
+            let saved = if mail["from"] == "again@customer.example" { &saved[..] } else { &[] };
+            Reply::json(200, &json!({"items": saved}))
         }
         "/v1/procurement/order-purchase-orders?purchase_order_number=PO-00000042&limit=2" => {
             Reply::json(200, &json!({"items": [order]}))
@@ -57,6 +72,7 @@ async fn start(mail_type: &str, references: Vec<Value>, earlier: Vec<Value>) -> 
         "procurement.purchase-order.confirmation.write",
         "sales.quotation.read",
         "sales.quotation.convert",
+        "sales.order.read",
         "sales.order.draft.create",
         "sales.order.confirm",
         "sales.order.write",
@@ -122,6 +138,20 @@ async fn an_order_number_seen_before_warns_instead_of_a_second_order() {
             && answer["answer"].as_str().unwrap().contains("SO-00000009")
     );
     assert!(owner.requests().iter().all(|r| r.method == "GET"));
+}
+
+#[tokio::test]
+async fn an_order_that_carries_the_number_already_warns_too() {
+    let partner = reference("partner", PARTNER, None);
+    let quotation = reference("sales-quotation", QUOTATION, Some("SQ-00000012"));
+    let (gateway, _) = start("customer_order_again", vec![partner, quotation], vec![]).await;
+    let (_, answer) = gateway.ask(&format!("prepare mail {MAIL}")).await;
+    assert!(answer.get("proposal").is_none(), "{answer}");
+    let text = answer["answer"].as_str().unwrap();
+    assert!(
+        text.contains("4500-17") && text.contains("SO-00000009"),
+        "{text}"
+    );
 }
 
 #[tokio::test]
