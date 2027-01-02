@@ -167,7 +167,10 @@ fn next(step: &Value) -> Option<(String, String)> {
             "die Arbeit vorziehen oder mit dem Kunden einen späteren Termin als den {} vereinbaren",
             de(p("due_date"))
         ),
-        "sales-order.next.finish-work" => "fertigen und die fertigen Stücke melden".to_owned(),
+        "sales-order.next.finish-work" => match p("step") {
+            "?" => "fertigen und die fertigen Stücke melden".to_owned(),
+            work => format!("den Arbeitsschritt {work} erledigen und als fertig melden"),
+        },
         "sales-order.next.ship" => "liefern; alle Teile sind da".to_owned(),
         "sales-order.next.invoice" => "die gelieferte Ware in Rechnung stellen".to_owned(),
         "sales-order.next.await-payment" => "auf die Zahlung des Kunden warten".to_owned(),
@@ -376,6 +379,11 @@ mod tests {
         assert_eq!(
             reason(&late).unwrap().1,
             "Bestellung PO-00000022 wird erst am 07.01.2027 erwartet, nach dem gewünschten Liefertermin 01.01.2027"
+        );
+        let work = json!({"key": "sales-order.next.finish-work", "params": {"step": "Lackieren"}, "text": "x"});
+        assert_eq!(
+            next(&work).unwrap().1,
+            "den Arbeitsschritt Lackieren erledigen und als fertig melden"
         );
         assert!(next(&Value::Null).is_none());
         let unchecked = json!({"severity": "ok", "due_unchecked": true});

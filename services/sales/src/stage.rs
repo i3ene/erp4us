@@ -135,6 +135,8 @@ struct Work {
     /// The day the last step ends when that is too late for the delivery date; only of steps a
     /// person saved or reported on.
     late: Option<String>,
+    /// The first step that is still to be done.
+    next: Option<String>,
 }
 
 impl Supply {
@@ -452,12 +454,24 @@ fn next_step(card: &RecordStage, supply: Option<&Supply>) -> Option<NextStep> {
                 Some(latest.record.clone()),
             ))
         }
-        PRODUCTION => Some(step(
-            "sales-order.next.finish-work",
-            "Build the order and report the finished pieces".to_owned(),
-            &[],
-            None,
-        )),
+        PRODUCTION => {
+            let key = "sales-order.next.finish-work";
+            let work = supply.and_then(|supply| supply.work.as_ref()?.next.as_deref());
+            Some(match work {
+                Some(work) => step(
+                    key,
+                    format!("Do the work step {work} and report it as done"),
+                    &[("step", work)],
+                    None,
+                ),
+                None => step(
+                    key,
+                    "Build the order and report the finished pieces".to_owned(),
+                    &[],
+                    None,
+                ),
+            })
+        }
         SHIPMENT => Some(step(
             "sales-order.next.ship",
             "Ship the order: every part is there".to_owned(),
@@ -1178,6 +1192,7 @@ async fn supply(
 
 #[derive(Deserialize)]
 struct WorkStep {
+    title: String,
     begun: Option<serde::de::IgnoredAny>,
     done: Option<serde::de::IgnoredAny>,
     built: Option<BuiltPieces>,
@@ -1219,6 +1234,9 @@ impl From<WorkJob> for Work {
             late: job
                 .ready
                 .filter(|_| job.late && (begun || job.revision > 0)),
+            next: (job.steps.into_iter())
+                .find(|step| !step.done())
+                .map(|step| step.title),
         }
     }
 }
@@ -1904,7 +1922,8 @@ mod tests {
             (PROCUREMENT_STAGE, Health::Ok)
         );
         // Begun although a part is still to come.
-        let begun = serde_json::json!({"steps": [{"begun": {"day": "2026-12-17"}}, {}]});
+        let begun = serde_json::json!({"steps": [
+            {"title": "Milling", "begun": {"day": "2026-12-17"}}, {"title": "Painting"}]});
         supply.work = work(begun.clone());
         let card = stage(&supply);
         assert_eq!(
@@ -1922,12 +1941,27 @@ mod tests {
         assert_eq!(late.reasons[0].title.key, "sales-order.reason.late");
         // Everything done or finished: nothing is left to build.
         supply.work = work(
-            serde_json::json!({"steps": [{"done": {}}, {"built": {"finished": 3, "total": 3}}]}),
+            serde_json::json!({"steps": [{"title": "Milling", "done": {}},
+            {"title": "Painting", "built": {"finished": 3, "total": 3}}]}),
         );
         assert!(!supply.work.as_ref().unwrap().open);
         supply.shippable = true;
         assert_eq!(stage(&supply).stage, SHIPMENT);
         assert_eq!(stages(false).len() + 1, stages(true).len());
+    }
+
+    #[test]
+    fn the_next_step_in_production_names_the_open_work_step() {
+        let job = serde_json::json!({"kind": "order", "id": Uuid::from_u128(1), "late": false,
+            "revision": 1, "steps": [{"title": "Milling", "done": {}}, {"title": "Painting"}]});
+        let supply = Supply {
+            work: Some(Work::from(serde_json::from_value::<WorkJob>(job).unwrap())),
+            ..Supply::default()
+        };
+        let card = derive(&confirmed("2027-01-05"), &[], Some(&supply), today()).unwrap();
+        let (key, params) = next(&card);
+        assert_eq!(key, "sales-order.next.finish-work");
+        assert_eq!(params["step"], "Painting");
     }
 
     fn next(card: &RecordStage) -> (&str, &BTreeMap<String, String>) {
