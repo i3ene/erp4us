@@ -1575,7 +1575,11 @@ pub(in crate::workspace) async fn answer(
             let Some(table) = run.call(partner::TOOL, json!({"partner": code})).await? else {
                 return Ok(Err(Clarification::Unsupported));
             };
-            (partner::answer(&table, &code, reliability, english), table)
+            let text = partner::answer(&table, &code, reliability, english);
+            // Its rows are made for a language model; a person opens the partner's page.
+            let mut answer = run.finish(text, table);
+            answer.result = None;
+            return Ok(Ok(answer));
         }
         Question::SupplierReliability { best } => {
             let Some(table) = run.call(reliability::TOOL, json!({})).await? else {
@@ -1611,14 +1615,22 @@ pub(in crate::workspace) async fn answer(
             (text, table)
         }
         Question::Records(asked) => {
-            let offers = |tool: &Offered| export::offers(&tool.spec, "list", &asked);
-            if !typed::find(offered, records::TOOL).is_some_and(offers) {
-                return Ok(Err(Clarification::Unsupported));
-            }
-            let Some(table) = run.call(records::TOOL, asked).await? else {
+            let Some(tool) = typed::find(offered, records::TOOL)
+                .filter(|tool| export::offers(&tool.spec, "list", &asked))
+            else {
                 return Ok(Err(Clarification::Unsupported));
             };
-            (records::text(&table, english), table)
+            match run.call(records::TOOL, asked.clone()).await {
+                Ok(Some(table)) => (records::text(&table, english), table),
+                Ok(None) => return Ok(Err(Clarification::Unsupported)),
+                Err(StatusCode::UNPROCESSABLE_ENTITY) => {
+                    let none = Table::new(&tool.spec, Map::new(), Vec::new(), 0);
+                    let mut answer = run.finish(records::too_long(&asked, english), none);
+                    answer.result = None;
+                    return Ok(Ok(answer));
+                }
+                Err(status) => return Err(status),
+            }
         }
         Question::Stock(what) => {
             let Some(found) = run.stock(what.as_deref(), english).await? else {
@@ -2604,10 +2616,10 @@ struct Run<'a> {
 
 impl Run<'_> {
     fn finish(self, text: String, table: Table) -> Answer {
-        let sources = if table.query.tool == invoices::OVERDUE {
-            tools::open_items(&table)
-        } else {
-            Vec::new()
+        let sources = match table.query.tool.as_str() {
+            invoices::OVERDUE => tools::open_items(&table),
+            partner::TOOL => tools::linked(&table),
+            _ => Vec::new(),
         };
         Answer {
             answer: Some(one_period(text)),

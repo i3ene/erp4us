@@ -215,8 +215,8 @@ impl Entry {
                  only with the rate a result gives; the tools for orders and invoices already say it."
             }
             Self::Days => {
-                "The days between two dates, or the date some days after (or before, with a \
-                 minus) a date, with weekdays."
+                "The days between two dates, or the date some days after (or before, \
+                 if negative) a date, with weekdays."
             }
             Self::Prepare(command) => command.offer().1,
         }
@@ -261,7 +261,7 @@ impl Entry {
     fn offer(&self, brief: bool) -> ToolOffer {
         let mut description = self.purpose();
         if brief {
-            for end in [". ", ": ", "; "] {
+            for end in [". ", ": ", "; ", ", with "] {
                 description = description.split(end).next().unwrap_or(description);
             }
         }
@@ -513,15 +513,20 @@ async fn read_list(
             )));
         }
     }
-    let mut table = typed::find_and_run(
+    let found = typed::find_and_run(
         desk.run.owners,
         tool,
         &Value::Object(arguments),
         desk.run.scope,
         desk.run.bearer,
     )
-    .await?
-    .ok_or(StatusCode::NOT_FOUND)?;
+    .await;
+    if found == Err(StatusCode::UNPROCESSABLE_ENTITY) && tool.spec.name == records::TOOL {
+        return Ok(wrong(
+            "The list has more than 10,000 rows, too many to go through. Look for single records instead.",
+        ));
+    }
+    let mut table = found?.ok_or(StatusCode::NOT_FOUND)?;
     if tool.spec.name == stage::AT_RISK {
         stage::present(&mut table.rows, desk.run.language == Language::German);
     }

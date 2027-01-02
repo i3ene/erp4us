@@ -99,7 +99,8 @@ fn top_customers_by_revenue() -> Spec {
         name: BY_REVENUE.into(),
         description: "The customers with the highest invoiced revenue (Umsatz) in a period: the \
                       net total of the invoices issued in it, paid or not, less what was credited or \
-                      cancelled in it. Without a period: this year. For the value of orders use \
+                      cancelled in it; and the revenue with all customers. Without a period: this \
+                      year. For the value of orders use \
                       top_customers."
             .into(),
         permission: VIEW.into(),
@@ -1246,7 +1247,9 @@ async fn run(
     let ranked = async {
         if by_revenue {
             let revenue = app.orders.revenue(scope, from, until).await.ok()?;
-            return rank_revenue(revenue, limit);
+            let sum = total_revenue(&revenue)?;
+            let (rows, total) = rank_revenue(revenue, limit)?;
+            return Some((rows, total, vec![sum]));
         }
         let (from, until) = (from.to_string(), until.to_string());
         let orders = app
@@ -1254,9 +1257,10 @@ async fn run(
             .confirmed_between(scope, &from, &until, MAX_ORDERS)
             .await
             .ok()?;
-        rank(&orders, limit)
+        let (rows, total) = rank(&orders, limit)?;
+        Some((rows, total, Vec::new()))
     };
-    let (rows, total) = tokio::time::timeout(Duration::from_secs(5), ranked)
+    let (rows, total, sums) = tokio::time::timeout(Duration::from_secs(5), ranked)
         .await
         .ok()
         .flatten()
@@ -1264,7 +1268,9 @@ async fn run(
     // The answer says which dates it covers.
     arguments.insert("from".into(), from.to_string().into());
     arguments.insert("until".into(), until.to_string().into());
-    Ok(Json(Table::new(&spec, arguments, rows, total)))
+    let mut table = Table::new(&spec, arguments, rows, total);
+    table.sums = sums;
+    Ok(Json(table))
 }
 
 fn date(text: &str) -> Option<Date> {
@@ -1361,6 +1367,18 @@ fn rank(orders: &[Draft], limit: usize) -> Option<(Vec<Map<String, Value>>, u64)
     Some((rows, total))
 }
 
+/// What was invoiced to all customers together.
+fn total_revenue(customers: &[Revenue]) -> Option<Sum> {
+    let cents = customers
+        .iter()
+        .try_fold(0_i128, |sum, customer| sum.checked_add(customer.cents))?;
+    Some(Sum {
+        key: "revenue".into(),
+        label: "Net revenue".into(),
+        sum: amount(&Money::from_minor(cents, Currency::EUR).ok()?),
+    })
+}
+
 /// Customers with revenue, highest first, at most `limit` rows; and how many there are.
 fn rank_revenue(
     mut customers: Vec<Revenue>,
@@ -1434,6 +1452,10 @@ mod tests {
             customer("Alpha", 10_050),
             customer("Gamma", 99_999),
         ];
+        assert_eq!(
+            total_revenue(&customers).unwrap().sum,
+            json!({"amount": "1200.99", "currency": "EUR"})
+        );
         let (rows, total) = rank_revenue(customers, 2).unwrap();
         assert_eq!(total, 3);
         assert_eq!(rows[0]["customer"], "Gamma");

@@ -71,6 +71,7 @@ pub(super) enum Catalog {
     StockPurchase,
     /// Prepare sending an issued quotation to the customer from the company mailbox.
     QuotationMail,
+    OrderMail,
     InvoiceMail,
     /// Prepare sending an issued purchase order to the supplier from the company mailbox.
     PurchaseOrderMail,
@@ -241,6 +242,11 @@ impl Catalog {
                 "sales.quotation.read",
                 "master-data.partner.read",
             ],
+            Self::OrderMail => &[
+                "documents.mail.send",
+                "sales.order.read",
+                "master-data.partner.read",
+            ],
             Self::InvoiceMail => &[
                 "documents.mail.send",
                 "sales.invoice.read",
@@ -300,6 +306,7 @@ impl Catalog {
             | Self::Reorder
             | Self::StockPurchase
             | Self::QuotationMail
+            | Self::OrderMail
             | Self::InvoiceMail
             | Self::ManageUsers
             | Self::ConfirmationReview

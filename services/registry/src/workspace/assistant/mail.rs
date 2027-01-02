@@ -9,6 +9,7 @@
 //! Procurement.
 use super::{
     actions::{Kind, Prepared, Shape},
+    amount,
     process::{Language, Run, text},
     tools::{Outcome, Tool},
 };
@@ -25,6 +26,39 @@ pub(super) const SHAPES: &[Shape] = &[
     ("schicke angebot ", " an den kunden", Language::German),
     ("angebot ", " an den kunden senden", Language::German),
     ("angebot ", " an den kunden schicken", Language::German),
+];
+
+pub(super) const ORDER_SHAPES: &[Shape] = &[
+    (
+        "send order confirmation ",
+        " to the customer",
+        Language::English,
+    ),
+    (
+        "send the order confirmation for ",
+        " to the customer",
+        Language::English,
+    ),
+    (
+        "sende auftragsbestätigung ",
+        " an den kunden",
+        Language::German,
+    ),
+    (
+        "sende die auftragsbestätigung zu ",
+        " an den kunden",
+        Language::German,
+    ),
+    (
+        "auftragsbestätigung ",
+        " an den kunden senden",
+        Language::German,
+    ),
+    (
+        "auftragsbestätigung ",
+        " an den kunden schicken",
+        Language::German,
+    ),
 ];
 
 pub(super) const INVOICE_SHAPES: &[Shape] = &[
@@ -96,6 +130,15 @@ fn mail_address(contact: &str) -> Option<String> {
         .map(str::to_owned)
 }
 
+/// Where mail to a partner goes, as on its pages: the main contact, or the first other one with
+/// an address.
+fn address(partner: &Value) -> Option<String> {
+    let others = partner["contacts"].as_array().into_iter().flatten();
+    std::iter::once(&partner["profile"]["contact"])
+        .chain(others.map(|contact| &contact["email"]))
+        .find_map(|contact| mail_address(text(contact)?))
+}
+
 fn template(language: &str, number: &str, name: &str) -> (String, String) {
     if language == "de" {
         (
@@ -158,6 +201,31 @@ fn chase_template(language: &str, number: &str, due: Option<&str>) -> (String, S
     }
 }
 
+/// The mail about an invoice that should have been paid, in the words the page for it uses.
+fn reminder_template(language: &str, number: &str, balance: &Value) -> (String, String) {
+    let due = text(&balance["due_date"]).unwrap_or("?");
+    if language == "de" {
+        let (due, open) = (
+            super::process::de_date(due),
+            amount::of_value(&balance["remaining"], Language::German),
+        );
+        (
+            format!("Zahlungserinnerung zur Rechnung {number}"),
+            format!(
+                "Guten Tag,\n\nunsere Rechnung {number} war am {due} fällig. Offen sind noch {open}. Die Rechnung finden Sie anbei.\n\nBitte überweisen Sie den offenen Betrag. Falls sich Ihre Zahlung mit dieser Mail überschneidet, ist nichts weiter zu tun.\n\nBei Fragen melden Sie sich gerne.\n\nMit freundlichen Grüßen\n"
+            ),
+        )
+    } else {
+        let open = amount::of_value(&balance["remaining"], Language::English);
+        (
+            format!("Payment reminder for invoice {number}"),
+            format!(
+                "Hello,\n\nour invoice {number} was due on {due}. {open} is still open. Please find the invoice attached.\n\nPlease transfer the open amount. If you have already paid, there is nothing more to do.\n\nDo not hesitate to contact us with any questions.\n\nKind regards\n"
+            ),
+        )
+    }
+}
+
 /// The partner's name, code, contact mail address and language; `None` once the reason was said.
 async fn recipient(
     run: &mut Run<'_>,
@@ -179,13 +247,13 @@ async fn recipient(
         .or_else(|| text(&fallback["code"]))
         .unwrap_or("?")
         .to_owned();
-    let Some(to) = text(&partner["profile"]["contact"]).and_then(mail_address) else {
+    let Some(to) = address(&partner) else {
         run.say(
             format!(
-                "{name} ({code}) has no mail address in its contact. Add one to the partner, then ask again."
+                "{name} ({code}) has no contact with a mail address. Add one to the partner, then ask again."
             ),
             format!(
-                "{name} ({code}) hat keine E-Mail-Adresse im Kontakt. Bitte beim Partner ergänzen und erneut fragen."
+                "{name} ({code}) hat keinen Kontakt mit E-Mail-Adresse. Bitte beim Partner ergänzen und erneut fragen."
             ),
         );
         return Ok(None);
@@ -326,12 +394,23 @@ pub(super) async fn prepare_invoice(run: &mut Run<'_>, number: &str) -> Result<(
             .ok_or(StatusCode::SERVICE_UNAVAILABLE)
     };
     let invoice_id = id(&invoice)?;
+    let balance = super::numbered::balance(run, &invoice_id.to_string()).await?;
+    if balance["status"] == "cancelled" {
+        run.say(
+            format!("Invoice {number} is cancelled."),
+            format!("Rechnung {number} ist storniert."),
+        );
+        return Ok(());
+    }
+    let overdue = balance["status"] == "overdue";
     let customer = &invoice["customer"];
     let customer_id = id(customer)?;
     let Some((name, code, to, language)) = recipient(run, customer_id, customer).await? else {
         return Ok(());
     };
-    let (subject, body) = if language == "de" {
+    let (subject, body) = if overdue {
+        reminder_template(&language, number, &balance)
+    } else if language == "de" {
         (
             format!("Rechnung {number}"),
             format!(
@@ -349,16 +428,18 @@ pub(super) async fn prepare_invoice(run: &mut Run<'_>, number: &str) -> Result<(
     let reference = json!({"kind":"sales-invoice","id":invoice_id});
     let mut attachments = vec![reference.clone()];
     let mut files = vec![format!("{number}.pdf")];
-    // Like the mail a person writes from the invoice: with the e-invoice whenever there is one.
-    let e_invoice = run
-        .owners
-        .offers(
-            Tool::InvoiceByNumber.owner(),
-            &format!("/v1/sales/invoices/{invoice_id}/xml"),
-            run.scope,
-            run.bearer,
-        )
-        .await;
+    // Like the mail a person writes from the invoice: with the e-invoice whenever there is one,
+    // but not with a reminder; the customer books it only once.
+    let e_invoice = !overdue
+        && run
+            .owners
+            .offers(
+                Tool::InvoiceByNumber.owner(),
+                &format!("/v1/sales/invoices/{invoice_id}/xml"),
+                run.scope,
+                run.bearer,
+            )
+            .await;
     if e_invoice {
         attachments.push(json!({"kind":"sales-invoice","id":invoice_id,"print":"xml"}));
         files.push(format!("{number}.xml"));
@@ -458,6 +539,87 @@ pub(super) async fn prepare(run: &mut Run<'_>, number: &str) -> Result<(), Statu
     Ok(())
 }
 
+/// The confirmation of an order, with the words of the order's page.
+pub(super) async fn prepare_order(run: &mut Run<'_>, number: &str) -> Result<(), StatusCode> {
+    let Some(order) = super::actions::order_entry(run, number).await? else {
+        return Ok(());
+    };
+    let uuid = |record: &Value| {
+        text(&record["id"])
+            .and_then(|id| Uuid::try_parse(id).ok())
+            .ok_or(StatusCode::SERVICE_UNAVAILABLE)
+    };
+    let id = uuid(&order)?;
+    match text(&order["status"]) {
+        Some("draft") => {
+            run.say(
+                format!("Order {number} is still a draft; confirm it before sending it."),
+                format!("Auftrag {number} ist noch ein Entwurf; bitte zuerst bestätigen."),
+            );
+            return Ok(());
+        }
+        Some("cancelled") => {
+            run.say(
+                format!("Order {number} is cancelled."),
+                format!("Auftrag {number} ist storniert."),
+            );
+            return Ok(());
+        }
+        _ => {}
+    }
+    let customer = &order["customer"];
+    let customer_id = uuid(customer)?;
+    let Some((name, code, to, language)) = recipient(run, customer_id, customer).await? else {
+        return Ok(());
+    };
+    let (subject, body) = if language == "de" {
+        (
+            format!("Auftragsbestätigung {number}"),
+            format!(
+                "Guten Tag,\n\nvielen Dank für Ihren Auftrag. Anbei erhalten Sie unsere Auftragsbestätigung {number} für {name}.\n\nBei Fragen melden Sie sich gerne.\n\nMit freundlichen Grüßen\n"
+            ),
+        )
+    } else {
+        (
+            format!("Order confirmation {number}"),
+            format!(
+                "Hello,\n\nthank you for your order. Please find attached our order confirmation {number} for {name}.\n\nDo not hesitate to contact us with any questions.\n\nKind regards\n"
+            ),
+        )
+    };
+    run.say(
+        format!(
+            "Send the confirmation of order {number} as a PDF to {name} ({code}) at {to}. Subject: {subject}."
+        ),
+        format!(
+            "Auftragsbestätigung {number} als PDF an {name} ({code}) senden: {to}. Betreff: {subject}."
+        ),
+    );
+    let reference = json!({"kind": "sales-order", "id": id});
+    run.prepared = Some(Prepared {
+        kind: Kind::SalesOrderMail,
+        path: "/v1/documents/mail/outbound".into(),
+        body: json!({
+            "command_id": Uuid::new_v4(),
+            "to": [to],
+            "subject": subject,
+            "text": body,
+            "attachments": [reference],
+            "about": reference,
+        }),
+        summary: String::new(),
+        details: json!({
+            "sales_order": {"id": id, "order_number": number},
+            "customer": {"id": customer_id, "code": code, "name": name},
+            "to": to,
+            "subject": subject,
+            "text": body,
+            "files": [format!("{number}.pdf")],
+        }),
+    });
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -474,6 +636,24 @@ mod tests {
         );
         assert_eq!(mail_address("Erika Muster, Tel. 0711 123"), None);
         assert_eq!(mail_address("@kunde.example x@localhost"), None);
+    }
+
+    #[test]
+    fn mail_goes_to_the_first_contact_with_an_address() {
+        let partner = |contact: &str| {
+            json!({"profile": {"contact": contact}, "contacts": [
+                {"name": "Erika Muster", "phone": "0711 123"},
+                {"name": "Jo Sample", "email": "jo@kunde.example"}]})
+        };
+        assert_eq!(
+            address(&partner("Erika Muster")).as_deref(),
+            Some("jo@kunde.example")
+        );
+        assert_eq!(
+            address(&partner("Erika Muster <erika@kunde.example>")).as_deref(),
+            Some("erika@kunde.example")
+        );
+        assert_eq!(address(&json!({"name": "Without contacts"})), None);
     }
 
     #[test]

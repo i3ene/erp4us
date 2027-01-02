@@ -13,6 +13,8 @@ use nabs_record_file::{Entry, Severity};
 use serde_json::{Map, Value, json};
 
 pub(super) const TOOL: &str = "partner_file";
+/// The problems and warnings an answer names; a customer may have a hundred late orders.
+const NAMED: usize = 5;
 /// The latest notes an answer is made from.
 const NOTES: usize = 10;
 
@@ -22,8 +24,8 @@ pub(super) fn spec() -> Spec {
         description: "What is going on with one customer or supplier right now and what to do: \
                       revenue, open orders and quotations, what the customer still owes (open_items: \
                       count, amount and overdue), open and overdue purchase \
-                      orders, delivery reliability, the exceptions with their next step, and the latest \
-                      notes. Not for going through all partners: list_records does that."
+                      orders, delivery reliability, the exceptions with their next step, the contact \
+                      people and the latest notes. Not for going through all partners: list_records does that."
             .into(),
         permission: partner_file::READ.into(),
         kind: TOOL.into(),
@@ -62,7 +64,7 @@ fn row(value: Value) -> Map<String, Value> {
     }
 }
 
-/// The partner file of the partner with exactly this code, or the only one with this name, as rows.
+/// The partner file of the partner with exactly this code or name, or the only one found, as rows.
 pub(super) async fn run(
     spec: &Spec,
     arguments: Map<String, Value>,
@@ -90,13 +92,12 @@ pub(super) async fn run(
         .into_iter()
         .flatten()
         .find(|item| {
-            item.get("code")
-                .and_then(Value::as_str)
-                .is_some_and(|known| known.eq_ignore_ascii_case(&code))
+            let is = |key: &str| item[key].as_str().map(str::to_uppercase) == Some(code.clone());
+            is("code") || is("name")
         })
         .or_else(|| items.filter(|items| items.len() == 1)?.first())
-        .and_then(|item| item.get("id")?.as_str()?.parse().ok());
-    let Some(partner_id) = found else {
+        .and_then(|item| Some((item.get("id")?.as_str()?.parse().ok()?, item)));
+    let Some((partner_id, found)) = found else {
         return Ok(Table::new(spec, arguments, Vec::new(), 0));
     };
     let today = nabs_company_day::today();
@@ -105,10 +106,34 @@ pub(super) async fn run(
         "fact": "partner",
         "label": format!("{} {}", partner.code, partner.name),
         "key": partner.roles.join(","),
+        // For the link to the partner's page.
+        "partner_id": partner_id,
+        "code": partner.code,
     }))];
+    rows.extend(contacts(found));
     rows.extend(rows_of(&parts));
     let total = rows.len() as u64;
     Ok(Table::new(spec, arguments, rows, total))
+}
+
+/// The people to talk to there, the main one first.
+fn contacts(partner: &Value) -> Vec<Map<String, Value>> {
+    let stored = partner["contacts"].as_array().into_iter().flatten();
+    stored
+        .map(|contact| {
+            let part = |key: &str| contact[key].as_str();
+            let name = part("name").unwrap_or("?");
+            let who = match part("role") {
+                Some(role) => format!("{name} ({role})"),
+                None => name.to_owned(),
+            };
+            let reached = [part("phone"), part("email").filter(|email| *email != name)];
+            let line: Vec<&str> = std::iter::once(who.as_str())
+                .chain(reached.into_iter().flatten())
+                .collect();
+            row(json!({"fact": "contact", "label": line.join(", ")}))
+        })
+        .collect()
 }
 
 fn rows_of(parts: &Parts) -> Vec<Map<String, Value>> {
@@ -437,10 +462,17 @@ pub(super) fn answer(table: &Table, code: &str, reliability: bool, english: bool
             );
         }
     } else {
-        let items: Vec<String> = exceptions
-            .iter()
+        let mut items: Vec<String> = (exceptions.iter().take(NAMED))
             .map(|row| exception(row, english))
             .collect();
+        if exceptions.len() > NAMED {
+            let more = exceptions.len() - NAMED;
+            items.push(pick(
+                english,
+                format!("{more} more"),
+                format!("{more} weitere"),
+            ));
+        }
         say(
             format!("To do: {}.", items.join("; ")),
             format!("Zu tun: {}.", items.join("; ")),
@@ -652,6 +684,52 @@ mod tests {
             text.contains("; Order SO-00000002: Delivery date has passed."),
             "{text}"
         );
+    }
+
+    #[test]
+    fn contacts_are_rows_with_role_phone_and_mail() {
+        let rows = contacts(&json!({"contacts": [
+            {"name": "Erika Muster", "role": "Einkauf", "phone": "0711 123", "email": "erika@kunde.example"},
+            {"name": "info@kunde.example", "email": "info@kunde.example"}]}));
+        let labels: Vec<_> = rows.iter().map(|row| &row["label"]).collect();
+        assert_eq!(
+            labels,
+            [
+                "Erika Muster (Einkauf), 0711 123, erika@kunde.example",
+                "info@kunde.example"
+            ]
+        );
+        assert!(contacts(&json!({})).is_empty());
+    }
+
+    #[test]
+    fn the_answer_names_a_few_points_and_links_the_partner() {
+        let mut parts = Parts::default();
+        for number in 1..=7 {
+            let order = format!("SO-0000000{number}");
+            parts.exceptions.push(partner_file::Exception {
+                severity: Severity::Warning,
+                record: RecordRef::new("sales-order", Uuid::from_u128(number), Some(&order)),
+                title: Title {
+                    key: "sales-order.reason.late".into(),
+                    params: Default::default(),
+                    text: "Delivery date has passed".into(),
+                },
+                next: None,
+                due: None,
+            });
+        }
+        let mut table = table(&parts);
+        let text = answer(&table, "K-10002", false, true);
+        assert!(
+            text.ends_with("Order SO-00000005: Delivery date has passed; 2 more."),
+            "{text}"
+        );
+        let id = Uuid::from_u128(9).to_string();
+        table.rows[0].extend(row(json!({"partner_id": id, "code": "K-10002"})));
+        let link = serde_json::to_value(super::super::tools::linked(&table)).unwrap();
+        assert_eq!(link[0]["label"], "K-10002");
+        assert_eq!(link[0]["ui"], format!("/partners/{id}"));
     }
 
     #[test]
